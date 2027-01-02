@@ -41,7 +41,7 @@ fn hal_production_code_gains_no_waits_or_sequences() {
     let mut packages = packages(&root);
     let mut found = BTreeMap::new();
     for package in [
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
         "soc/espressif/esp32s31/platform",
     ] {
         let manifest = packages.remove(package).expect("a workspace member");
@@ -66,7 +66,7 @@ fn hal_production_code_gains_no_waits_or_sequences() {
 
 /// HAL production code that decides (state machines, error policy,
 /// quarantine) beside its owners and atoms, by path below
-/// `soc/espressif/esp32s31/hal/src/`: a file, or a directory (`…/`) whose production
+/// `soc/espressif/esp32s31/root/src/`: a file, or a directory (`…/`) whose production
 /// files count together, each with its lines and the change that removes
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
@@ -134,7 +134,7 @@ fn decision_lines(
 #[test]
 fn hal_code_that_decides_is_listed_and_only_shrinks() {
     let root = root();
-    let package = "soc/espressif/esp32s31/hal";
+    let package = "soc/espressif/esp32s31/root";
     let manifest = packages(&root)
         .remove(package)
         .expect("the HAL is a workspace member");
@@ -145,7 +145,7 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
     let found = decision_lines(
         &Host,
         &root,
-        "soc/espressif/esp32s31/hal/src/",
+        "soc/espressif/esp32s31/root/src/",
         &files,
         HAL_DECISIONS,
         HAL_DECISION_FILE_ROOTS,

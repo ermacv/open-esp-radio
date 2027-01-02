@@ -1,5 +1,5 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::SensorSupply;
 use oer_ip_espressif_tsens_driver::Settled;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{RfOpen, wait::WaitTally};
 

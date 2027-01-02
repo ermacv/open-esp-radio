@@ -492,7 +492,7 @@ fn the_transmit_capacitance_is_command_slot_one_to_txrf_register_2() {
         |hardware| {
             crate::registers::analog_bus(hardware).write_command_slot(
                 oer_portable_values_bounded::Index::constant::<1>(),
-                oer_soc_espressif_esp32s31_hal::analog_i2c::Address::new(0x6b, 2),
+                oer_soc_espressif_esp32s31_root::analog_i2c::Address::new(0x6b, 2),
                 0x9c,
             );
         },

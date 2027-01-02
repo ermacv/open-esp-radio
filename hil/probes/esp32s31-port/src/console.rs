@@ -2,7 +2,7 @@
 
 use oer_soc_espressif_esp32s31_composition::console::{self, ConsoleClock, Device};
 use oer_soc_espressif_esp32s31_composition::start::Hart0;
-use oer_soc_espressif_esp32s31_hal::system::root::ConsoleAtStart;
+use oer_soc_espressif_esp32s31_root::ConsoleAtStart;
 
 use crate::image::{ConsoleUsb, InterruptTable};
 

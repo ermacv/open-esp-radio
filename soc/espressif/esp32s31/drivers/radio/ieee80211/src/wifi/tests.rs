@@ -61,7 +61,7 @@ use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
 use super::*;
 use crate::{OwnRing, PortEnds, RingRest, mac_hand_over};
 use asks::Asks;
-use oer_soc_espressif_esp32s31_hal::layouts::{
+use oer_soc_espressif_esp32s31_root::layouts::{
     WifiRxControlPrefix, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl,
 };
 use session::{Log, Mac, Model, OfNow, Session};
@@ -136,8 +136,8 @@ impl<L: Layout> PortTypes for Types<L> {
 struct Sources;
 
 /// The rate that the bootstrap measures on one of the boards, by its period.
-const SLOW_CLOCK: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod =
-    match oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::of(
+const SLOW_CLOCK: oer_soc_espressif_esp32s31_root::SlowClockPeriod =
+    match oer_soc_espressif_esp32s31_root::SlowClockPeriod::of(
         oer_portable_values_counter::Hertz::constant::<150_380>(),
     ) {
         Some(period) => period,
@@ -964,8 +964,8 @@ macro_rules! home {
     ($home:ident, $block:literal) => {
             oer_portable_memory_placement::own_series! { Series; }
             oer_portable_memory_dma::arena! {
-                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 22, size 192, floor 56,
-                    placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
+                Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 22, size 192, floor 56,
+                    placed by oer_soc_espressif_esp32s31_root::dma_static in block $block,
                     for oer_portable_memory_placement::Own<Series>;
             }
             struct $home;
@@ -1664,8 +1664,8 @@ fn an_engine_runs_on_the_port() {
     let _ = placed::<Nowhere>;
     enum Nowhere {}
     oer_portable_memory_dma::arena! {
-        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 22, size 192, floor 56,
-            placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_test_engine",
+        Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 22, size 192, floor 56,
+            placed by oer_soc_espressif_esp32s31_root::dma_static in block "wifi_test_engine",
                 for oer_portable_memory_placement::Program;
     }
     impl Home for Nowhere {

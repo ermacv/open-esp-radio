@@ -52,8 +52,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PassFailed, PhyTargets};
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
 
@@ -112,18 +112,18 @@ const _: () = {
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
     pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 #[cfg(feature = "long-aggregates")]
 oer_portable_memory_dma::arena! {
     /// The same of the build with many.
     pub(crate) PortBuffers: window DmaWindow, count 171, size 1_664, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "port_probe_buffers", for OfBuffers;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "port_probe_tx_table", for OfTxTable;
 }
 

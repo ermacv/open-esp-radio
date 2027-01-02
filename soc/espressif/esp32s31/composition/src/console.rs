@@ -4,8 +4,8 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::Place;
 use oer_portable_time_contracts_clock::Timer;
 use oer_protocols_host_link_wire::Before;
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
-use oer_soc_espressif_esp32s31_hal::system::root::{ConsoleAtStart, ConsoleEvents};
+use oer_soc_espressif_esp32s31_root::usb_serial_jtag as hw;
+use oer_soc_espressif_esp32s31_root::{ConsoleAtStart, ConsoleEvents};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Events, Hears, Raises, device};
 use oer_soc_espressif_family_interrupt_table::{
     Controller, Entry, Leaves, Line, LineByte, Open, Router, Table, WithPend,

@@ -37,7 +37,7 @@ use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
     CalibrationHeld, CoexistenceHeld, PhyHeld, RadioClocks, WithCalibration, WithoutCalibration,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Reader;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::Reader;
 
 /// The PHY's module: the radio's clocks and the PHY's registers.
 #[must_use = "the PHY's place is made from its module"]

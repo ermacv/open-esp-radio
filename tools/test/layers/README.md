@@ -452,7 +452,7 @@ roots, as the HAL scan below does, and compares what it finds with its list:
 ## HAL atoms
 
 `hal_production_code_gains_no_waits_or_sequences` scans the production
-modules of `oer-soc-espressif-esp32s31-hal` and `oer-soc-espressif-esp32s31-platform` from their crate roots and counts, per file, the
+modules of `oer-soc-espressif-esp32s31-root` and `oer-soc-espressif-esp32s31-platform` from their crate roots and counts, per file, the
 identifiers `async`, `await`, `Poll`, `Waker`, `poll_fn`, `loop`,
 `spin_loop`, `Instant`, `BootWait` and any identifier containing
 `deadline`. Each file with markers is listed with its exact count in

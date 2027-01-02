@@ -29,7 +29,7 @@ oer-soc-espressif-esp32s31-drivers-cache = { path = "../drivers/cache" }
 oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../drivers/cpu-clock" }
 oer-soc-espressif-esp32s31-drivers-lp-clocks = { path = "../drivers/lp-clocks" }
 oer-soc-espressif-esp32s31-drivers-psram = { path = "../drivers/psram" }
-oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-esp32s31-root = { path = "../root" }
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../ip/i2c-ana-mst-mem/block" }

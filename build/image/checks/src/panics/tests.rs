@@ -53,7 +53,7 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
                 frame: Some(16),
             },
             caller(
-                "oer_soc_espressif_esp32s31_hal::register::write",
+                "oer_soc_espressif_esp32s31_root::register::write",
                 HAL,
                 PANIC,
             ),
@@ -92,8 +92,8 @@ fn contract_with(runtime: &[(Layer, usize)], hardware: usize) -> Contract {
     Contract {
         layers: Layers::of_packages([
             (
-                "oer-soc-espressif-esp32s31-hal",
-                Path::new("soc/espressif/esp32s31/hal"),
+                "oer-soc-espressif-esp32s31-root",
+                Path::new("soc/espressif/esp32s31/root"),
             ),
             ("oer-ieee80211-mac", Path::new("protocols/ieee80211/mac")),
         ]),
@@ -116,10 +116,10 @@ fn a_reachable_panic_counts_once_in_the_layer_of_its_caller() {
         roots: vec![root(&image, "CPU0", false), root(&image, "T0", false)],
         names: &image.names,
     };
-    let contract = contract(&[(Layer::Hal, 1), (Layer::Protocols, 1)]);
+    let contract = contract(&[(Layer::Soc, 1), (Layer::Protocols, 1)]);
     assert_eq!(
         report.counts(&contract),
-        BTreeMap::from([(Layer::Hal, 1), (Layer::Protocols, 1)])
+        BTreeMap::from([(Layer::Soc, 1), (Layer::Protocols, 1)])
     );
     assert_eq!(report.roots[0].sites.len(), 2);
     assert!(
@@ -134,7 +134,7 @@ fn a_reachable_panic_counts_once_in_the_layer_of_its_caller() {
     assert!(text.contains("protocols\t1\t1"), "{text}");
     assert!(text.contains("CPU0: 2 (hal 1, protocols 1)"), "{text}");
     assert!(
-        text.contains("oer_soc_espressif_esp32s31_hal::register::write at 0x00001024 calls core::panicking::panic\t[CPU0, T0]"),
+        text.contains("oer_soc_espressif_esp32s31_root::register::write at 0x00001024 calls core::panicking::panic\t[CPU0, T0]"),
         "{text}"
     );
 }
@@ -154,7 +154,7 @@ fn the_compilers_panic_of_a_finished_async_function_counts_as_any_other() {
     let contract = contract(&[]);
     assert_eq!(
         report.counts(&contract),
-        BTreeMap::from([(Layer::Hal, 1), (Layer::Protocols, 1)])
+        BTreeMap::from([(Layer::Soc, 1), (Layer::Protocols, 1)])
     );
     let refusal = report.refusal(&contract).unwrap();
     assert_eq!(
@@ -172,7 +172,7 @@ fn a_layer_over_its_budget_refuses_and_one_under_it_asks_to_lower_it() {
         roots: vec![root(&image, "CPU0", false)],
         names: &image.names,
     };
-    let over = contract(&[(Layer::Hal, 1)]);
+    let over = contract(&[(Layer::Soc, 1)]);
     let refusal = report.refusal(&over).unwrap();
     let caller = report
         .all_sites()
@@ -185,7 +185,7 @@ fn a_layer_over_its_budget_refuses_and_one_under_it_asks_to_lower_it() {
         format!("1 panic site in the protocols layer, over the budget of 0: {caller}")
     );
     assert_eq!(report.warnings(&over), Vec::<String>::new());
-    let under = contract(&[(Layer::Hal, 3), (Layer::Protocols, 1)]);
+    let under = contract(&[(Layer::Soc, 3), (Layer::Protocols, 1)]);
     assert_eq!(report.refusal(&under), None);
     assert_eq!(
         report.warnings(&under),
@@ -212,7 +212,7 @@ fn the_hardware_contexts_have_their_own_budget_over_all_layers() {
         ],
         names: &image.names,
     };
-    let layers = [(Layer::Hal, 1), (Layer::Protocols, 1)];
+    let layers = [(Layer::Soc, 1), (Layer::Protocols, 1)];
     let refusal = report.refusal(&contract_with(&layers, 1)).unwrap();
     assert!(
         refusal.starts_with(
@@ -246,7 +246,7 @@ fn the_pac_layer_is_budgeted_like_the_others() {
     let pac = |declared: serde_json::Value| Contract {
         layers: Layers::of_packages([
             (
-                "oer-soc-espressif-esp32s31-hal",
+                "oer-soc-espressif-esp32s31-root",
                 Path::new("soc/espressif/esp32s31/pac"),
             ),
             ("oer-ieee80211-mac", Path::new("protocols/ieee80211/mac")),
@@ -381,8 +381,8 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
             Path::new("soc/espressif/family/ieee80211-pac"),
         ),
         (
-            "oer-soc-espressif-esp32s31-hal",
-            Path::new("soc/espressif/esp32s31/hal"),
+            "oer-soc-espressif-esp32s31-root",
+            Path::new("soc/espressif/esp32s31/root"),
         ),
         (
             "oer-soc-espressif-family-platform-executor",
@@ -409,8 +409,8 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
         ("oer_esp32s31_pac_raw::x", Layer::Pac),
         ("oer_espressif_ieee80211_pac::x", Layer::Pac),
         (
-            "<oer_soc_espressif_esp32s31_hal::Uart as core::fmt::Write>::write_str",
-            Layer::Hal,
+            "<oer_soc_espressif_esp32s31_root::Uart as core::fmt::Write>::write_str",
+            Layer::Soc,
         ),
         (
             "oer_soc_espressif_family_platform_executor::poll",
@@ -461,7 +461,7 @@ fn program_aliased(alias: &'static str, function: &'static str) -> Image {
             frame: Some(16),
         },
         caller(
-            "oer_soc_espressif_esp32s31_hal::register::write",
+            "oer_soc_espressif_esp32s31_root::register::write",
             HAL,
             PANIC,
         ),

@@ -24,7 +24,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     },
     tx_dc, tx_power,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::TemperatureShift;
 
 use crate::{
     ours::{Counting, to_end},

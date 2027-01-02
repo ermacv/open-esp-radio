@@ -15,7 +15,7 @@ use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_memory_dma::{arena::Arena, placed::SharedPlaced};
 use oer_portable_memory_placement::{OfOneTest as _, Own, own_series};
 use oer_portable_values_address_space::{Address, Image as Space};
-use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptor;
+use oer_soc_espressif_esp32s31_root::layouts::WifiRxDmaDescriptor;
 
 use super::{Devices, Made, Pair, Pointee, Start, Step};
 
@@ -59,8 +59,8 @@ const PLACE: usize = DESCRIPTORS * SIZE;
 
 own_series! { Buffers; }
 oer_portable_memory_dma::arena! {
-    Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 3, size 128, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "ring_published",
+    Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 3, size 128, floor 56,
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "ring_published",
         for Own<Buffers>;
 }
 

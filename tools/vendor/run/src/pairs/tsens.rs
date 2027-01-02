@@ -22,9 +22,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyConfig, PhyState, observe_temperature_with_hal,
 };
-use oer_soc_espressif_esp32s31_hal::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::Range;
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 

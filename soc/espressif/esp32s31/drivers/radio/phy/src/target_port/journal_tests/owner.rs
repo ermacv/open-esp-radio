@@ -18,7 +18,7 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_testing_models::radio::RegModemClkEn;
 use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
 use oer_soc_espressif_esp32s31_testing_models::radio::open_wifi_bus;
@@ -541,7 +541,7 @@ fn a_failed_wake_leaves_the_phy_up_and_offers_nothing() {
 fn a_failed_pass_leaves_the_phy_up_and_offers_nothing() {
     fails_and_stays_up(|phy, sensor| {
         let measured = crate::tracking::decision::Measured::new(
-            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(60),
+            oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(60),
         );
         open(phy)
             .track(

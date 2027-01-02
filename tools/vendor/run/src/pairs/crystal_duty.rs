@@ -14,8 +14,10 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     FIRST_PASS, crystal_duty,
     record::{PhyRecord, WaitSite},
 };
-use oer_soc_espressif_esp32s31_hal::analog_i2c::ulp_bod::{xtal_duty_candidate, xtal_duty_initial};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c::ulp_bod::{
+    xtal_duty_candidate, xtal_duty_initial,
+};
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 

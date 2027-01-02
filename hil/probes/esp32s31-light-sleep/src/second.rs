@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_composition::{
     secondary::{Alarm1, OnHart1},
     start::SystemClock,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm2;
+use oer_soc_espressif_esp32s31_root::system_timer::SystimerAlarm2;
 use oer_soc_espressif_family_platform_executor::{HartAlarm, Raise, Resting, Root, Timer, Waits};
 
 /// The interrupt table's row of its alarm.

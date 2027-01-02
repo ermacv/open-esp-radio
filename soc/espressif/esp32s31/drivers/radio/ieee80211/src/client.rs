@@ -62,7 +62,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_clocks::ShowsWifiBus;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
     RadioClocks, WifiBusHeld, WifiHeld, WifiMacLine,
 };
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
 /// What Wi-Fi's level stands on: the radio's clocks, which others hold beside it, and whoever has words in the MAC's
 /// block. The session implements it over the PHY's guard: it alone knows both sides.

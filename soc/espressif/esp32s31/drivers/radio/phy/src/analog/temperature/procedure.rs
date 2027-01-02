@@ -12,10 +12,7 @@
 
 use crate::registers::SensorAccess;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::temperature_sensor::Code, peripherals::temperature_sensor::Range,
-    peripherals::temperature_sensor::Temperature,
-};
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{Code, Range, Temperature};
 
 use super::{PhyTemperatureOutcome, temperature_from_code};
 use crate::{

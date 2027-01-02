@@ -13,18 +13,17 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_composition::crypto::{EccHears, EccRight, EccWaits, sha_engine};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoClocks, EccClock, EccLine};
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::CryptoClocksPlacement;
+use oer_soc_espressif_esp32s31_root::aes::{
     Accelerator, AesPlacement, AesPolled, AesSupply, KeyWords, State, Supplied as _, Supply as _,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
-    CryptoClocks, CryptoClocksPlacement, EccClock, EccLine,
-};
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
+use oer_soc_espressif_esp32s31_root::ecc::{
     Calculation, Clocked, Ecc, EccMemories, EccPlacement, EccSupply, EccSurroundings, Memory,
     ModBase, SecurityMode, Supplied as _, Supply as _, VerificationResult, WorkMode,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::sha::ShaPolled;
-use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::sha::ShaPolled;
 
 use crate::clocks::{self, source};
 use crate::image::{EccDone, Told};

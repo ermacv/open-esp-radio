@@ -237,7 +237,7 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     );
     // The other parts still refuse.
     for name in [
-        "oer-soc-espressif-esp32s31-hal",
+        "oer-soc-espressif-esp32s31-root",
         "oer-portable-machine-mmio",
         "oer-soc-espressif-family-fatal",
     ] {

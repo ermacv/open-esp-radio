@@ -37,7 +37,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::with_mac_parts;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::{
     MacColdStartConfig, MacDelayEntropy, Started,
 };
-use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_root::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::left_out::{Gone, left_out};

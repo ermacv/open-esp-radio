@@ -24,7 +24,7 @@ use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Range, Temperature};
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{Range, Temperature};
 
 const TXIQ_COVER_ITERATIONS: u8 = 7;
 

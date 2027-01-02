@@ -19,8 +19,8 @@ use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccParts, split};
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
+use oer_soc_espressif_esp32s31_root::ecc::{EccParts, split};
+use oer_soc_espressif_esp32s31_root::system_timer::SystimerAlarm0;
 use oer_soc_espressif_family_interrupt_table::WithPend;
 use oer_soc_espressif_family_platform_executor::{HandlerNotify, Root, Waits};
 

@@ -4,7 +4,7 @@
 
 use crate::registers::access::SharedPhyAccess;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::{analog_i2c, analog_i2c::bbtop};
+use oer_soc_espressif_esp32s31_root::analog_i2c::{self, bbtop};
 
 use crate::{
     analog::i2c::{Byte, FieldValue, FilterCode, RoutedField, write_byte, write_field},

@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::registers;
 use oer_portable_machine_mmio::Instance;
 use oer_portable_machine_riscv::interrupt_free;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_hal::instances::WifiMac;
+use oer_soc_espressif_esp32s31_root::instances::WifiMac;
 
 /// The queues of the network's frames.
 const QUEUES: usize = 4;
@@ -78,7 +78,7 @@ struct Foreign {
 }
 
 // The section is sound: its name is of the closed set, and the value is zero octets, as the boot leaves them.
-#[unsafe(link_section = oer_soc_espressif_esp32s31_hal::section!(".dma.bss", "station_fails"))]
+#[unsafe(link_section = oer_soc_espressif_esp32s31_root::section!(".dma.bss", "station_fails"))]
 static PLACE: Foreign = Foreign {
     descriptors: [const { [const { AtomicU32::new(0) }; 3] }; FOREIGN],
     buffers: [const { [const { AtomicU32::new(0) }; WORDS] }; FOREIGN],

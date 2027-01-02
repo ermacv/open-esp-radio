@@ -80,8 +80,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     MacSeen, OwnRing, ReceiveQueues, RingRest, ServedRing,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PassFailed, PhyTargets, Release};
-use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 
 /// Where a received unit of a role's buffers comes home: the buffers lie in the chip's window.
 pub trait Lends: Home<Brand: Brand<Window = DmaWindow>> {}
@@ -922,7 +922,7 @@ macro_rules! radio_of_a_role {
         use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{Cold, Port, PortParts, TxSide};
         use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::radio::RestParts;
         use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-        use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+        use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
         /// What the data of an interface goes by as no network runs, its peer with `agreements`.
         fn of_an_interface(agreements: BankShare) -> InterfacePolicy<Caps, ()> {
@@ -949,12 +949,12 @@ macro_rules! radio_of_a_role {
         oer_portable_memory_dma::arena! {
             /// The port's buffers, of both sides.
             pub Buffers: window DmaWindow, count crate::memory::RECEIVED + BUFFERS, size 1_664, floor 56,
-                placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_buffers", for OfBuffers;
+                placed by oer_soc_espressif_esp32s31_root::dma_static in block "wifi_buffers", for OfBuffers;
         }
-        oer_soc_espressif_esp32s31_hal::dma_static! {
+        oer_soc_espressif_esp32s31_root::dma_static! {
             static RX_TABLE: RxDescriptors<DmaWindow, { crate::numbers::RING }> = zeroed in block "wifi_rx_table", for OfRxTable;
         }
-        oer_soc_espressif_esp32s31_hal::dma_static! {
+        oer_soc_espressif_esp32s31_root::dma_static! {
             static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "wifi_tx_table", for OfTxTable;
         }
         type OfBuffers = oer_soc_espressif_esp32s31_composition::start::First;

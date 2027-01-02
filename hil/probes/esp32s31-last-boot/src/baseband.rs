@@ -14,13 +14,11 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{console::ConsoleClock, start::Timer};
 use oer_soc_espressif_esp32s31_drivers_baseband_pll::{self as baseband_pll, Devices};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::crypto_clocks::CryptoSource,
-    system::boot::{BOOT_BUDGET, BootClockTree, RestingClocks},
-};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CryptoSource;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, Shares};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, Plls};
+use oer_soc_espressif_esp32s31_root::boot::{BOOT_BUDGET, BootClockTree, RestingClocks};
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 
 use crate::gates::{Owners, Told};

@@ -44,7 +44,7 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
 const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/pac",
     "soc/espressif/esp32s31/platform",
-    "soc/espressif/esp32s31/hal",
+    "soc/espressif/esp32s31/root",
     "ip/espressif/wifi-mac/block",
     "soc/espressif/family/platform/bootstrap",
     "soc/espressif/family/contracts/layout",
@@ -272,7 +272,7 @@ fn the_page_on_unsafe_lists_the_packages_that_hold_it() {
 #[test]
 fn the_boundary_is_named_by_package_or_domain() {
     for package in [
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
         "soc/espressif/family/platform/runtime",
         "host-os/serial",
         "hil/probes/esp32s31-port",

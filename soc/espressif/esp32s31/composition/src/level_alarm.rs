@@ -7,7 +7,7 @@
 
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
+use oer_soc_espressif_esp32s31_root::timer_group::{
     Alarm, AlarmInterrupt, AlarmOn, Group0, Target,
 };
 use oer_soc_espressif_family_interrupt_table::{Entry, Holds, Line, LineByte, Open};

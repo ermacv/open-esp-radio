@@ -23,9 +23,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, PassFailed, Release};
 pub use oer_soc_espressif_esp32s31_drivers_radio_session::{OnBusy, RfPolicy, Thresholds};
-pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
 use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioParts;
+pub use oer_soc_espressif_esp32s31_root::temperature_sensor::TemperatureShift;
 
 use crate::memory::Table;
 use crate::parts::{Identity, SessionParts};

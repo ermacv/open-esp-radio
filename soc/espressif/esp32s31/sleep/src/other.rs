@@ -4,7 +4,7 @@ use oer_ip_espressif_systimer_access_order::Stepped;
 use oer_portable_memory_hand_over::{Answer, Held, Holder};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::system::root::Hart1Parts;
+use oer_soc_espressif_esp32s31_root::Hart1Parts;
 
 /// What shows that hart 1 reads nothing of the memory whose clock a sleep takes.
 pub enum Other<'a> {

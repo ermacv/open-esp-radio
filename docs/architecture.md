@@ -89,7 +89,7 @@ layer tests hold it ([roles](../tools/test/layers/README.md#roles)).
 typestate transition matching one such write, or a fixed, sourced vendor write
 series without a wait, a branch on a read value or an error. A loop on status, a
 deadline, a retry, a reference count or a decision on a read value is a driver's
-([HAL](../soc/espressif/esp32s31/hal/README.md)).
+([HAL](../soc/espressif/esp32s31/root/README.md)).
 
 **Dependencies turn at a contract.** The family stands above the platform's
 contract and the chip's platform implements it, so no family crate depends on a chip's. A

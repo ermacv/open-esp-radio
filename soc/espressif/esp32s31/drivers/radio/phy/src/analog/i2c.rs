@@ -15,9 +15,7 @@
 
 use crate::registers::access::SharedPhyAccess;
 
-pub(crate) use oer_soc_espressif_esp32s31_hal::{
-    analog_i2c, analog_i2c::Address, analog_i2c::Field,
-};
+pub(crate) use oer_soc_espressif_esp32s31_root::analog_i2c::{self, Address, Field};
 
 #[cfg(test)]
 mod journal_tests;

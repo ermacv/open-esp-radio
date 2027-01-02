@@ -30,7 +30,7 @@ use oer_portable_machine_model::{
     Read, Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Address as Analog;
 use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::radio::stand;

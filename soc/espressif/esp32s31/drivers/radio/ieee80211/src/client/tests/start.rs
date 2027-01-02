@@ -34,7 +34,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use crate::hooked::{MacParts, with_mac_parts};
 use crate::init::{MacColdStartConfig, MacDelayEntropy, Started};
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
 use crate::last_buffer::LAST_BUFFER;
 use crate::places::MacPlaces;
@@ -260,8 +260,8 @@ macro_rules! brand {
         mod $name {
             oer_portable_memory_placement::own_series! { pub(crate) Series; }
             oer_portable_memory_dma::arena! {
-                pub(crate) Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 8, size 128, floor 56,
-                    placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
+                pub(crate) Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 8, size 128, floor 56,
+                    placed by oer_soc_espressif_esp32s31_root::dma_static in block $block,
                         for oer_portable_memory_placement::Own<Series>;
             }
         }

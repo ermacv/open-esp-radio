@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_board as board;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::RadioClocks;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
 
@@ -69,7 +69,7 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::RfPol
 
 /// Split the radio between its two tasks. No register is written.
 pub(crate) fn split(
-    radio: oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts,
+    radio: oer_soc_espressif_esp32s31_root::radio_parts::RadioParts,
     reference: oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
@@ -152,5 +152,5 @@ pub(crate) struct Identity {
     pub(crate) seed: u32,
     pub(crate) station: IndividualAddress,
     pub(crate) ap: IndividualAddress,
-    pub(crate) slow_clock: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod,
+    pub(crate) slow_clock: oer_soc_espressif_esp32s31_root::SlowClockPeriod,
 }

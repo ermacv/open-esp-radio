@@ -185,7 +185,7 @@ mod pac_authority {
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
                     let admitted =
-                        matches!(owner, "soc/espressif/esp32s31/hal" | PLATFORM | HART_1)
+                        matches!(owner, "soc/espressif/esp32s31/root" | PLATFORM | HART_1)
                             || matches!(
                                 super::role(owner),
                                 Some(
@@ -246,7 +246,7 @@ mod pac_authority {
         let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-soc-espressif-esp32s31-pac', path = 'pac' }\n").unwrap();
         for owner in [
             HART_1,
-            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/root",
             "soc/espressif/esp32s31/ip/pmu/block",
         ] {
             let mut found = Vec::new();
@@ -302,7 +302,7 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
         assert_eq!(role(part), None, "{part}");
     }
     let unit = "ip/espressif/timg/block";
-    for from in [Role::Pac, Role::Hal, Role::IpDriver, Role::ChipAdapter] {
+    for from in [Role::Pac, Role::Root, Role::IpDriver, Role::ChipAdapter] {
         assert!(role_allows(from, Role::Unit, unit), "{from:?}");
     }
     assert!(role_allows(
@@ -317,7 +317,7 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     ));
     for (to, path) in [
         (Role::Pac, "soc/espressif/esp32s31/pac"),
-        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::Root, "soc/espressif/esp32s31/root"),
         (Role::ChipBlock, "soc/espressif/esp32s31/ip/pmu/block"),
         (Role::Unit, unit),
         (Role::Facts, "soc/espressif/esp32s31/knowledge"),
@@ -358,7 +358,7 @@ fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
     for (to, path) in [
         (Role::HardwareAccess, "portable/machine/mmio"),
         (Role::Unit, "ip/espressif/wifi-mac/block"),
-        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::Root, "soc/espressif/esp32s31/root"),
     ] {
         assert!(!role_allows(Role::UnitOrder, to, path), "{path}");
     }
@@ -374,7 +374,7 @@ fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
     for from in [Role::HardwareDriver, Role::ChipAdapter] {
         assert!(role_allows(from, Role::UnitDriver, driver), "{from:?}");
     }
-    assert!(!role_allows(Role::Hal, Role::UnitDriver, driver));
+    assert!(!role_allows(Role::Root, Role::UnitDriver, driver));
     for (to, path) in [
         (Role::Unit, "ip/espressif/ecc/block"),
         (Role::Portable, "portable/crypto/contracts/engine"),
@@ -384,7 +384,7 @@ fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
     }
     for (to, path) in [
         (Role::Pac, "soc/espressif/esp32s31/pac"),
-        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::Root, "soc/espressif/esp32s31/root"),
         (Role::ChipBlock, "soc/espressif/esp32s31/ip/hp-sys/block"),
         (Role::Facts, "soc/espressif/esp32s31/knowledge"),
         (Role::HardwareDriver, "soc/espressif/family/boot"),
@@ -394,7 +394,7 @@ fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
         assert!(!role_allows(Role::UnitDriver, to, path), "{path}");
     }
     assert!(role_allows(Role::Composition, Role::UnitDriver, driver));
-    for from in [Role::Unit, Role::Pac, Role::Hal, Role::HilImage] {
+    for from in [Role::Unit, Role::Pac, Role::Root, Role::HilImage] {
         assert!(!role_allows(from, Role::UnitDriver, driver), "{from:?}");
     }
 }

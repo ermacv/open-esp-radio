@@ -13,8 +13,8 @@ use oer_portable_time_values::{CounterRate, Deadlines, DomainInstant, Duration};
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_flash::{Flash, Found, IDLE_WAIT};
-use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CPLL;
+use oer_soc_espressif_esp32s31_root::FlashParts;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 /// The time of the take's waits: the hart's cycles since `begun`, at the CPU PLL's rate, which the harts

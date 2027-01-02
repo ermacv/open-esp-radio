@@ -10,9 +10,9 @@ use oer_ip_espressif_i2c_ana_mst_block::clocks as analog_master;
 use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::registers::clocks;
 use oer_portable_machine_mmio::{At, Placement, Places, StandsByStates, StandsOn};
-use oer_soc_espressif_esp32s31_hal::instances;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::clocks as low_power;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::clocks as modem_system;
+use oer_soc_espressif_esp32s31_root::instances;
 
 use crate::{
     ModemBusHeld, ModemBusOpen, WifiBusHeld, WifiHeld, WithCalibration, WithCoexistence, WithPhy,

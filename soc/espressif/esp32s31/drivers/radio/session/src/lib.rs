@@ -56,9 +56,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{WaitTally, short_settle
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     Phy, PhyObserver, PhyPlace, REGISTRATION_CHANNEL, Rf, fault::PhyFault, register,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    SAR_I2C_RESET_SETTLE, SensorSupply,
-};
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{SAR_I2C_RESET_SETTLE, SensorSupply};
 
 mod channel;
 pub mod parts;

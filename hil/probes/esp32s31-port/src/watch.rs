@@ -7,7 +7,7 @@ use oer_ip_espressif_wifi_mac_block::registers::cca_control;
 use oer_portable_machine_mmio::Instance;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::instances::WifiMac;
+use oer_soc_espressif_esp32s31_root::instances::WifiMac;
 
 use crate::memory::of_the_hardware;
 use crate::radio::DataTimer;

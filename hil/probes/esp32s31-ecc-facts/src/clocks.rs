@@ -2,10 +2,10 @@
 //! runs from.
 
 use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ClockGate, CryptoClocks, CryptoSource, Reset,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemLpEn, EccMemories, EccSurroundings};
+use oer_soc_espressif_esp32s31_root::ecc::{EccMemLpEn, EccMemories, EccSurroundings};
 
 /// The words as they lie.
 pub(crate) fn read(

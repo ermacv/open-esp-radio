@@ -24,7 +24,7 @@ oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
 
 [lints]
 workspace = true

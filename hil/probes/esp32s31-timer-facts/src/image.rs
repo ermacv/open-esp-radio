@@ -32,10 +32,10 @@ use oer_soc_espressif_esp32s31_composition::{
     secondary::{OnHart1, Wake1},
     start::{self, Alarm0, Chip, Last, StartFault, SystemClock, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::system_timer::{
     Alarm, Enables, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2, SystimerTarget1,
 };
-use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 use oer_soc_espressif_family_platform_executor::{Root, Waits, level};
 

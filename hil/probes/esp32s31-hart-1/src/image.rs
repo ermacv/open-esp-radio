@@ -36,12 +36,12 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer, Wake0, program_fault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{SystimerAlarm0, SystimerAlarm1};
 use oer_soc_espressif_esp32s31_platform::software_interrupt::FromCpu3;
 use oer_soc_espressif_esp32s31_platform::{
     Hart, Port, SecondaryHart,
     cores::{Cores, CoresError},
 };
+use oer_soc_espressif_esp32s31_root::system_timer::{SystimerAlarm0, SystimerAlarm1};
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 use oer_soc_espressif_family_platform_executor::{
     self as executor, HartAlarm, Root, Waits, level::OwnLevel,

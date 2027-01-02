@@ -93,7 +93,7 @@ mod with_naps {
     use oer_soc_espressif_esp32s31_drivers_radio_session::{
         After, OnPhy, PassFailed, Radio, RfPolicy, Run, Turned, With,
     };
-    use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+    use oer_soc_espressif_esp32s31_root::temperature_sensor::SAR_I2C_RESET_SETTLE;
 
     /// The product's `session`, with naps between the turns of a run. Nobody asks for the radio back.
     pub(crate) async fn session<T>(

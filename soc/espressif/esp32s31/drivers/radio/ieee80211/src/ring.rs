@@ -12,8 +12,8 @@ use oer_ip_espressif_wifi_mac_block::receive::{
 use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 
 use crate::{ServedRing, Service};
 

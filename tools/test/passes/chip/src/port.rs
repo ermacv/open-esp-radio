@@ -34,12 +34,12 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 pub(crate) use oer_soc_espressif_esp32s31_ieee80211::Caps;
 use oer_soc_espressif_esp32s31_ieee80211::{
     DOWN, LONG, MPDU, RECEIVE_BUFFERS, RING, STAGING, TOLD,
 };
 use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
 use crate::radio::OfPort;
 use crate::role::{BUFFERS, Layout, PEERS};
@@ -55,12 +55,12 @@ const _: () = {
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
     pub(crate) PortBuffers: window DmaWindow, count RECEIVE_BUFFERS + BUFFERS, size 1_664, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "passes_buffers", for OfBuffers;
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "passes_buffers", for OfBuffers;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "passes_rx_table", for OfRxTable;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "passes_tx_table", for OfTxTable;
 }
 

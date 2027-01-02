@@ -40,23 +40,17 @@ use oer_soc_espressif_esp32s31_drivers_psram::PsramStartFailure;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{
-        bus_monitor::BusMonitor,
-        reset_cause::ResetCauses,
-        system_timer::{Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2},
-    },
-    system::root::{
-        Gate, HandedOver, Hardware, Hart1Parts, Kept, PlatformParts, Root as ChipRoot,
-        SystemTimerParts,
-    },
-};
 use oer_soc_espressif_esp32s31_platform::{
     BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port,
     cores::Cores,
     counter::SystimerCounter,
     rights::Cpu0Line,
     software_interrupt::{FromCpu0, FromCpu0Irq, WakeLine},
+};
+use oer_soc_espressif_esp32s31_root::{
+    BusMonitor, Gate, HandedOver, Hardware, Hart1Parts, Kept, PlatformParts, ResetCauses,
+    Root as ChipRoot, SystemTimerParts,
+    system_timer::{Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2},
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::slow_clock::NoSlowClock;
@@ -87,7 +81,7 @@ use crate::{
 };
 
 /// The program's first right to a place of its own.
-pub type First = oer_soc_espressif_esp32s31_hal::system::root::ProgramRight;
+pub type First = oer_soc_espressif_esp32s31_root::ProgramRight;
 
 /// A timer that hart 0's [`Own`] lends its tasks.
 pub type Timer<'t> = executor::Timer<'t, Esp32s31, 0>;

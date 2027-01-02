@@ -11,10 +11,6 @@ use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_psram::{
     self as psram, MemoryPllAnalog, PsramDevices, PsramStartFailure, Unclocked, WayBack,
 };
-use oer_soc_espressif_esp32s31_hal::system::{
-    boot::{self, PsramParts},
-    radio_parts::AnalogBusPeripherals,
-};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::Placed as MasterPlaced;
@@ -26,6 +22,10 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{
     self as syscon, ClkI2cMstSel160m, ModemGates, ShutModemGates,
 };
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
+use oer_soc_espressif_esp32s31_root::{
+    boot::{self, PsramParts},
+    radio_parts::AnalogBusPeripherals,
+};
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
 
 use crate::TRIES;

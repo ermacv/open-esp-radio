@@ -1,9 +1,7 @@
 #![no_std]
 use core::mem::MaybeUninit;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::RadioClocks;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    SensorPlacement, SensorSupply, ShutSensor,
-};
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{SensorPlacement, SensorSupply, ShutSensor};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyPlace, registers::PhyRegisters, wait::WaitTally,

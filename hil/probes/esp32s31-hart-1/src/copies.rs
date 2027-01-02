@@ -22,13 +22,13 @@ use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
-use oer_soc_espressif_esp32s31_hal::{dma_static, system::memory::map};
 use oer_soc_espressif_esp32s31_pac::{
     axi_dma::{AxiDmaChannel0, AxiDmaChannel0Claim},
     dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::{HpSysClkrstAxiDma, HpSysClkrstAxiDmaClaim},
     layouts::{AxiDmaDescriptor, AxiDmaDescriptorControl, DMA_WINDOW, DmaRef},
 };
+use oer_soc_espressif_esp32s31_root::{dma_static, memory::map};
 use oer_soc_espressif_family_platform_runtime::placed_static;
 
 use crate::misses;

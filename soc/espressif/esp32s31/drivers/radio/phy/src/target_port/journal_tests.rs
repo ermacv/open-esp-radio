@@ -17,9 +17,9 @@ use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
 use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
-use oer_soc_espressif_esp32s31_hal::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog::BehindTheSupply;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -335,7 +335,7 @@ fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
             let mut record = crate::record::PhyRecord::CLEAN;
             record.master_found_busy(
                 crate::record::WaitSite::WakeMasterReset,
-                oer_soc_espressif_esp32s31_hal::analog_i2c::Host::Host0,
+                oer_soc_espressif_esp32s31_root::analog_i2c::Host::Host0,
             );
             record
         })
@@ -354,7 +354,7 @@ fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
         Some((
             crate::record::WaitSite::WakeMasterReset,
             crate::record::Transaction::MasterReset(
-                oer_soc_espressif_esp32s31_hal::analog_i2c::Host::Host0
+                oer_soc_espressif_esp32s31_root::analog_i2c::Host::Host0
             )
         ))
     );
@@ -372,7 +372,7 @@ fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
 /// `cargo blobray function-records` over the rev0 ROM).
 #[test]
 fn the_wake_s_master_reset_takes_host_0_then_host_1() {
-    use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
+    use oer_soc_espressif_esp32s31_root::analog_i2c::Host;
     let devices = || {
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
@@ -836,10 +836,10 @@ mod analog_bus {
     use oer_portable_machine_model::host_idle::HostIdle;
     use oer_portable_machine_model::{Answers, JournalLog};
     use oer_portable_time_contracts_settle::Unsettled;
-    use oer_soc_espressif_esp32s31_hal::analog_i2c::Field;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+    use oer_soc_espressif_esp32s31_root::analog_i2c::Field;
     use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 

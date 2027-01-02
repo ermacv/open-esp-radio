@@ -12,9 +12,7 @@
 /// it runs is the policy's ([`crate::tracking::decision::TrackingDecision`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Request {
-    pub current_temperature:
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature,
-    pub reference_temperature:
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature,
+    pub current_temperature: oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature,
+    pub reference_temperature: oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature,
     pub current: crate::analog::rfpll::TableFrequency,
 }

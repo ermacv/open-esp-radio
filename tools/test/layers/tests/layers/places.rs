@@ -13,7 +13,7 @@ use syn::visit::{self, Visit};
 /// The packages whose operations are generic over the radio's places
 /// (`ClockPlaces`, and with the bounds of its own blocks each driver's).
 const PACKAGES: &[&str] = &[
-    "soc/espressif/esp32s31/hal",
+    "soc/espressif/esp32s31/root",
     "soc/espressif/esp32s31/drivers/radio/clocks",
     "soc/espressif/esp32s31/drivers/radio/ieee80211",
     "soc/espressif/esp32s31/drivers/radio/phy",

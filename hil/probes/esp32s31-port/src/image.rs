@@ -35,11 +35,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, PassFailed, Release};
-use oer_soc_espressif_esp32s31_hal::peripherals::{
+use oer_soc_espressif_esp32s31_platform::{LinePend, cores::Cores};
+use oer_soc_espressif_esp32s31_root::{
     system_timer::SystimerAlarm1,
     timer_group::{AlarmInterrupt, Group0},
 };
-use oer_soc_espressif_esp32s31_platform::{LinePend, cores::Cores};
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
 use oer_soc_espressif_family_platform_executor::{
     LevelNotify, LevelTimer, OwnLevel, Root, Waits, level,

@@ -390,7 +390,7 @@ mod tests {
             "portable/values/bounded",
             "protocols/ieee80211/wire",
             "ip/espressif/ecc/block",
-            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/root",
             "oer",
             "examples/blink",
             "hil/agent",

@@ -14,10 +14,10 @@ use oer_portable_values_bounded::Index;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WAIT};
-use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CachesPlaced as Placed;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reset;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CPLL;
+use oer_soc_espressif_esp32s31_root::FlashParts;
 use oer_soc_espressif_family_boot::flash::{self, FlashStart};
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 

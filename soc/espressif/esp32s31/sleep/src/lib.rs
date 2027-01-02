@@ -13,9 +13,9 @@ use oer_portable_values_counter::Hertz;
 use oer_portable_values_counter::Ticks;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_esp32s31_drivers_lp_clocks::slow::{CountedCycles, Profile};
-#[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
 use oer_soc_espressif_esp32s31_ip_rtc_timer_block::{Counts, SlowClock};
+#[cfg(target_arch = "riscv32")]
+use oer_soc_espressif_esp32s31_root::clock_sources::XTAL;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_boot::wait::BootWait;
 use oer_soc_espressif_family_boot::wait::{BootBudget, Tries};

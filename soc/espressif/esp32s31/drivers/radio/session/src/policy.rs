@@ -6,7 +6,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::TRACKING_PERIOD;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
     Branch, Busy, Common, TrackingDecision, TrackingInputs,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::TemperatureShift;
 
 /// The application's policy of the radio, a constant of its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

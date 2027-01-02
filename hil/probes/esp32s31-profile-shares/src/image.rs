@@ -18,10 +18,8 @@ use oer_soc_espressif_esp32s31_composition::{
     secondary::{OnHart1, Wake1},
     start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
-    AlarmInterrupt, AlarmParts, Group0,
-};
+use oer_soc_espressif_esp32s31_root::system_timer::SystimerAlarm0;
+use oer_soc_espressif_esp32s31_root::timer_group::{AlarmInterrupt, AlarmParts, Group0};
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 use crate::spins::{self, Spins};

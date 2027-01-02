@@ -1,12 +1,12 @@
 //! The port's Wi-Fi over a hook, for the tests of this package and of those above it: the root's partitions over the same
-//! ([`oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked`]), and of them the port's own values, put together by
+//! ([`oer_soc_espressif_esp32s31_root::radio_parts::hooked`]), and of them the port's own values, put together by
 //! their constructors. This is their one maker.
 
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::{AtReset, Mac, Open, receive::Limits};
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld, hooked::clocks};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked::parts;
+use oer_soc_espressif_esp32s31_root::radio_parts::hooked::parts;
 
 use crate::{
     client::{LendsRadio, OpenMac, ResetMac, WifiOff},

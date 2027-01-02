@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{BasebandConfig, Bit28Opaq
 use crate::places::PhyPlaces;
 use crate::registers::access::{SharedPhyAccess, clocked_blocks_mut};
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithPhy;
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioPhyPeripherals;
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioPhyPeripherals;
 
 /// Write the PHY's own power, enable and reset fields off: the Wi-Fi
 /// baseband and the MAC's baseband interface disabled

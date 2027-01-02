@@ -10,10 +10,8 @@ use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Unmarked};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    Code, Range, Reader, Sensor,
-};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{Code, Range, Reader, Sensor};
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;

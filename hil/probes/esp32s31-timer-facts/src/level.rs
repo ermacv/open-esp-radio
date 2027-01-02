@@ -20,9 +20,9 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
 use oer_soc_espressif_esp32s31_composition::start::{self, SystemClock, Timer};
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{AlarmInterrupt, Group0};
 use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_platform::{LinePend, TaskControl};
+use oer_soc_espressif_esp32s31_root::timer_group::{AlarmInterrupt, Group0};
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::{
     LevelLine, LevelNotify, LevelTimer, OwnLevel, level,

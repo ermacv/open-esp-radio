@@ -9,7 +9,7 @@ description = "Allocation-free Rust ESP32-S31 PHY state machines"
 
 [features]
 # What a test takes beside the public constructors: the PHY over a hook.
-test-support = ["oer-soc-espressif-esp32s31-drivers-radio-clocks/test-support", "oer-soc-espressif-esp32s31-hal/test-support", "oer-portable-machine-mmio/test-support"]
+test-support = ["oer-soc-espressif-esp32s31-drivers-radio-clocks/test-support", "oer-soc-espressif-esp32s31-root/test-support", "oer-portable-machine-mmio/test-support"]
 
 [dependencies]
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../clocks" }
@@ -27,7 +27,7 @@ oer-ip-espressif-coex-block = { path = "../../../../../../ip/espressif/coex/bloc
 oer-ip-espressif-fe-block = { path = "../../../../../../ip/espressif/fe/block" }
 oer-ip-espressif-wifi-bb-block = { path = "../../../../../../ip/espressif/wifi-bb/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
+oer-soc-espressif-esp32s31-root = { path = "../../../root" }
 oer-ip-espressif-tsens-driver = { path = "../../../../../../ip/espressif/tsens/driver" }
 oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../../../ip/espressif/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
@@ -42,7 +42,7 @@ oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../ieee80211", fe
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-ip-espressif-fe-model = { path = "../../../../../../ip/espressif/fe/model" }
 oer-portable-time-model = { path = "../../../../../../portable/time/model" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
+oer-soc-espressif-esp32s31-root = { path = "../../../root", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../../ip/modem-syscon/model" }
 oer-ip-espressif-i2c-ana-mst-model = { path = "../../../../../../ip/espressif/i2c-ana-mst/model" }

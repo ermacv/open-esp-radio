@@ -6,9 +6,9 @@ use oer_ip_espressif_i2c_ana_mst_block::{self as analog_bus, space::Request};
 use oer_portable_bus_byte_registers::{ByteField, FieldValue};
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithoutCalibration;
-use oer_soc_espressif_esp32s31_hal::{
-    analog_i2c, peripherals::temperature_sensor::Code, peripherals::temperature_sensor::Range,
-    peripherals::temperature_sensor::Reader,
+use oer_soc_espressif_esp32s31_root::{
+    analog_i2c,
+    temperature_sensor::{Code, Range, Reader},
 };
 
 use super::{PhyHardware, access};

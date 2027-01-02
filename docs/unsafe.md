@@ -168,7 +168,7 @@ to it; `/` ends a folder of packages.
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
 | `ip/espressif/wifi-mac/block` | release proofs of the receive ring, which it observed |
 | `soc/espressif/esp32s31/platform` | the stores of a task line, which its proof of the hart makes its own |
-| `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor |
+| `soc/espressif/esp32s31/root` | DMA addresses, the placement constructor |
 | `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
 | `soc/espressif/esp32s31/bootstrap` | the chip's first image |
 | `hil/probes/` | whatever a probe needs, but no `asm!` |

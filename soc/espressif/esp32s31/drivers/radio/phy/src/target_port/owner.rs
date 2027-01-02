@@ -50,7 +50,7 @@ use oer_portable_machine_mmio::ChipPlaces;
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::ShowsWifiBus;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::SensorSupply;
 
 use crate::tracking::{
     decision::{Decided, Measured},

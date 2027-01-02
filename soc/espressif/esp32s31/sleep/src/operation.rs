@@ -15,17 +15,16 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow::{self, FrequencyCounter, MeasureFailure},
 };
 use oer_soc_espressif_esp32s31_drivers_psram::PsramStartFailure;
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{system_timer::Enables, timer_group::ShutAlarm0},
-    system::{
-        boot::{BootClockTree, CpuProfile},
-        radio_parts::RadioParts,
-        root::SlowClockParts,
-    },
-};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reference160Open;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply, Depth, SleepClocks};
 use oer_soc_espressif_esp32s31_ip_rtc_timer_block::SlowClock;
+use oer_soc_espressif_esp32s31_root::{
+    SlowClockParts,
+    boot::{BootClockTree, CpuProfile},
+    radio_parts::RadioParts,
+    system_timer::Enables,
+    timer_group::ShutAlarm0,
+};
 use oer_soc_espressif_family_boot::{
     slow_clock::SlowClockFailure,
     wait::{BootDeadline, WaitFailure},

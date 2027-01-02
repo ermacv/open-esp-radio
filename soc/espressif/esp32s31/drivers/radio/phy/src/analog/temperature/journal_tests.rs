@@ -34,7 +34,7 @@ use crate::{
     journal_runs::{RunCounter, poll},
     record::{PhyRecord, Transaction, WaitSite},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Range, Temperature};
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{Range, Temperature};
 
 const SITE: WaitSite = WaitSite::ChannelTemperature;
 

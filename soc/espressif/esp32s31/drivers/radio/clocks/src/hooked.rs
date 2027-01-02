@@ -3,7 +3,7 @@
 /// The modules of the modem's clocks, by which a test asks what is held.
 pub use crate::modules::ModemClockModule;
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked::{parts, reference};
+use oer_soc_espressif_esp32s31_root::radio_parts::hooked::{parts, reference};
 
 use crate::{RadioClocks, places::ClockPlaces};
 

@@ -134,7 +134,7 @@ pub(crate) fn publish_phy_tx_cap(
     registers: &mut impl SharedPhyAccess,
     read_back: crate::analog::i2c::TxCapacitorByte,
 ) {
-    use oer_soc_espressif_esp32s31_hal::analog_i2c;
+    use oer_soc_espressif_esp32s31_root::analog_i2c;
     crate::registers::analog_bus(registers).write_command_slot(
         oer_portable_values_bounded::Index::constant::<1>(),
         analog_i2c::txrf::tx_stage_capacitors::ADDRESS,

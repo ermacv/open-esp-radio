@@ -72,9 +72,8 @@ pub mod secondary {
 /// The AES accelerator as one synchronous AES-128 engine.
 pub mod aes {
     pub use oer_soc_espressif_esp32s31_composition::crypto::{AesEngine, AesStop, aes_engine};
-    pub use oer_soc_espressif_esp32s31_hal::peripherals::{
-        aes::AesInterrupt, crypto_clocks::CryptoSource,
-    };
+    pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CryptoSource;
+    pub use oer_soc_espressif_esp32s31_root::aes::AesInterrupt;
 }
 
 /// The sampler of the program counter, in an image of the `profile` class.

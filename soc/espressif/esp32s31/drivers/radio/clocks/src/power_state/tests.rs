@@ -1,6 +1,6 @@
 use super::*;
 use oer_portable_machine_model::JournalLog;
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked::parts as radio;
+use oer_soc_espressif_esp32s31_root::radio_parts::hooked::parts as radio;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::radio::{
     HpActiveDigIcgModemCode, IcgStateMap, RegModemClkEn,
