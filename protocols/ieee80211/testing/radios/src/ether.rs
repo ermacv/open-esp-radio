@@ -27,6 +27,24 @@ pub enum Trouble {
     Late(Duration),
 }
 
+/// What the air does in a meeting.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Troubles {
+    /// With one frame, by its number among those that are no beacons.
+    pub frame: Option<(usize, Trouble)>,
+    /// The beacons of these numbers are lost, from zero on.
+    pub beacons: &'static [usize],
+}
+
+impl From<Option<(usize, Trouble)>> for Troubles {
+    fn from(frame: Option<(usize, Trouble)>) -> Self {
+        Self {
+            frame,
+            beacons: &[],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Side {
     Runs,
@@ -87,7 +105,9 @@ struct Ether {
     flies: Vec<Flies>,
     /// The frames but for the beacons so far.
     went: Vec<Went>,
-    trouble: Option<(usize, Trouble)>,
+    troubles: Troubles,
+    /// How many beacons went.
+    beacons: usize,
 }
 
 /// One radio's end of it.
@@ -102,7 +122,9 @@ impl End {
     pub fn sends(&self, now: Instant, on: Channel, frame: &[u8]) {
         let mut ether = self.ether.borrow_mut();
         let trouble = if frame[0] == 0x80 {
-            None
+            let which = ether.beacons;
+            ether.beacons += 1;
+            (ether.troubles.beacons.contains(&which)).then_some(Trouble::Lost)
         } else {
             ether.went.push(Went {
                 from: self.side,
@@ -110,7 +132,8 @@ impl End {
                 frame: frame.to_vec(),
             });
             ether
-                .trouble
+                .troubles
+                .frame
                 .filter(|(which, _)| which + 1 == ether.went.len())
                 .map(|(_, trouble)| trouble)
         };
@@ -180,10 +203,10 @@ impl End {
     }
 }
 
-/// Have two radios live over one air, with `trouble` of the frame of this number: what each showed, and the
+/// Have two radios live over one air, with `troubles`: what each showed, and the
 /// frames that went but for the beacons.
 pub fn meet<A, B>(
-    trouble: Option<(usize, Trouble)>,
+    troubles: impl Into<Troubles>,
     first: impl AsyncFnOnce(End) -> A,
     second: impl AsyncFnOnce(End) -> B,
 ) -> (A, B, Vec<Went>) {
@@ -192,7 +215,8 @@ pub fn meet<A, B>(
         keys: [Keys::default(), Keys::default()],
         flies: Vec::new(),
         went: Vec::new(),
-        trouble,
+        troubles: troubles.into(),
+        beacons: 0,
     }));
     let end = |side| End {
         ether: Rc::clone(&ether),

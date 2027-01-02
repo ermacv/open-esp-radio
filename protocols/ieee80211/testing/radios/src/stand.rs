@@ -52,6 +52,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
     StaProfile, StaRxError, StaSecurity, StaTypes, Station, StationPermits, StationResources,
 };
 use oer_protocols_ieee80211_core_roles_sta::policy::{StaPolicy, UnmetHe};
+pub use oer_protocols_ieee80211_core_roles_sta::request::PowerSave;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
@@ -79,7 +80,7 @@ use crate::curve::{Curve, Owner, Right};
 use crate::engine::ByEngine;
 use crate::ether::End;
 use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID, client, credential};
-use crate::rules::{Asks, EndOf, Rules, Seen};
+use crate::rules::{Asks, Clients, EndOf, Rules, Seen};
 use crate::scripted::ByScript;
 
 pub const UNITS: usize = 4;
@@ -317,6 +318,8 @@ pub struct Plan<'p> {
     /// How many bursts of data the role's network has behind its link ([`Talks`](crate::engine::Talks)). A station
     /// with any is one of HT with QoS, and makes agreements.
     pub talks: u8,
+    /// Whether the radio of the station sleeps while it is connected: of an access point its clients'.
+    pub power_save: PowerSave,
 }
 
 /// Whose the data's level is.
@@ -600,6 +603,7 @@ pub fn station_asks<T, B, K>(order: &StationCommand<T, B, K>) -> Asks {
         StationCommand::Unlink(_) | StationCommand::Stop(_) => Asks::Unlinks,
         StationCommand::Is(_, is, _) => Asks::Is(*is),
         StationCommand::Watch(..) => Asks::Watches,
+        StationCommand::Idles(..) => Asks::Idles,
         _ => Asks::Another,
     }
 }
@@ -609,6 +613,7 @@ pub fn station_ends<T, B, K>(ended: &StationEnd<T, B, K>) -> EndOf {
     match ended {
         StationEnd::Is(_, end) => EndOf::Is(*end),
         StationEnd::Watched(..) => EndOf::Watched,
+        StationEnd::Idle(_) => EndOf::Idle,
         _ => EndOf::Another,
     }
 }
@@ -822,7 +827,13 @@ where
 {
     let mut at = 0;
     let mut starts = Starts::default();
-    let mut rules = Rules::new(A::TICKETS);
+    let mut rules = Rules::new(
+        A::TICKETS,
+        match plan.power_save {
+            PowerSave::Awake => Clients::Listen,
+            PowerSave::Sleeps(_) => Clients::Sleep,
+        },
+    );
     let mut draws = match &plan.ether {
         Some(end) => Draws::Differs(0x9e37_79b9_7f4a_7c15 >> end.side()),
         None => Draws::Same,
@@ -1002,6 +1013,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                     .unwrap(),
                                     plan.silence,
                                     plan.talks,
+                                    plan.power_save,
                                 ),
                                 resources(
                                     places,
@@ -1156,6 +1168,7 @@ pub fn configuration<C: InstanceChannel>(
     channels: [C; 2],
     silence: NonZeroDuration,
     talks: u8,
+    power_save: PowerSave,
 ) -> StaConfig<C> {
     let channels = channels.map(|channel| {
         ScanChannel::with_he(
@@ -1182,6 +1195,7 @@ pub fn configuration<C: InstanceChannel>(
         ]),
         basic_rates: Set::of_each([SupportedRate::Dsss1M]),
         association: &CAPABILITIES,
+        power_save,
         listen_interval: StationListenInterval::new(10).unwrap(),
         tx_block_ack: (talks != 0).then_some(&AGREEMENTS),
         policy: policy(silence),

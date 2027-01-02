@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_testing_radios::engine::Talks;
 use oer_protocols_ieee80211_testing_radios::ether::{self, End, Trouble, Went};
 use oer_protocols_ieee80211_testing_radios::network::{NETWORK_ON, Network};
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, ms, retry,
+    By, Do, FOREVER, Own, Pace, Plan, PowerSave, STEADY, Shown, Told, ms, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 
@@ -40,6 +40,7 @@ fn meeting(network: Network, trouble: Option<(usize, Trouble)>) -> (Shown, Shown
         ether: Some(ether),
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     };
     ether::meet(
         trouble,

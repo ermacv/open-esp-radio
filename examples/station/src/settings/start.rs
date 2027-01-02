@@ -2,7 +2,7 @@
 
 use oer::esp32s31::station::{self, Caps, Numbers, RfPolicy, Scan, Settings};
 use oer::station::{
-    ArbiterPolicy, Decibels, ScanEnds, StaPhyRequest, StationListenInterval, Width,
+    ArbiterPolicy, Decibels, PowerSave, ScanEnds, StaPhyRequest, StationListenInterval, Width,
 };
 use oer::time::Duration;
 
@@ -32,6 +32,7 @@ pub static SETTINGS: Settings = Settings {
         scan_ends: ScanEnds::BehindTheLast,
         skipped_absences: 3,
         access_point_margin: Decibels::new(10),
+        power_save: PowerSave::Awake,
         listen_interval: StationListenInterval::DEFAULT,
         block_ack: &super::BLOCK_ACK,
         joins: super::JOINS,

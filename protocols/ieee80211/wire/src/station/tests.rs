@@ -859,6 +859,7 @@ fn wmm_is_accepted_by_a_wmm_element_ht_or_he_alone() {
         wmm_element,
         wmm_parameters: None,
         association_comeback: None,
+        max_idle: None,
     };
     let he = ResponseHeElements::new(&[255, 4, 35, 0, 0, 0], &[]).unwrap();
     assert!(!response(None, Absent, ResponseHeElements::NONE).wmm());
@@ -884,6 +885,7 @@ fn a_response_matches_its_security_by_privacy() {
         wmm_element: Absent,
         wmm_parameters: None,
         association_comeback: None,
+        max_idle: None,
     };
     assert!(response(true).matches_security(LinkProtection::Ccmp));
     assert!(!response(true).matches_security(LinkProtection::Open));

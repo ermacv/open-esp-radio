@@ -289,6 +289,8 @@ impl Scripted<'_, '_, '_, '_> {
             StationWord::Power(_) => EndWord::Power(done),
             StationWord::Quiet(_) => EndWord::Quiet(done),
             StationWord::Is(..) => EndWord::Is(sent),
+            // It has no data.
+            StationWord::Idles(_) => EndWord::Idle(),
             StationWord::Stop() => {
                 self.linked = false;
                 EndWord::Stopped()

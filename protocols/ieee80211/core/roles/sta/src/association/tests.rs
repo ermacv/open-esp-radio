@@ -99,6 +99,7 @@ mod associated_peer {
             wmm_element: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
             wmm_parameters: None,
             association_comeback: None,
+            max_idle: None,
         }
     }
 

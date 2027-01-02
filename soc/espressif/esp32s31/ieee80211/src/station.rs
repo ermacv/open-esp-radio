@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_sta::machine::{GroupCapacity, ScanEnds, StaConfig};
 use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
-use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
+use oer_protocols_ieee80211_core_roles_sta::request::{PowerSave, StationListenInterval};
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{BankShare, TxBlockAckPolicy};
 use oer_protocols_ieee80211_runtime::handles::Radio;
@@ -216,6 +216,8 @@ pub struct Numbers<C: InstanceChannel = On> {
     pub scan_ends: ScanEnds,
     pub skipped_absences: u8,
     pub access_point_margin: Decibels,
+    /// Whether the radio sleeps between beacons.
+    pub power_save: PowerSave,
     pub listen_interval: StationListenInterval,
     pub block_ack: &'static TxBlockAckPolicy,
     pub joins: StaPolicy,
@@ -238,6 +240,7 @@ impl<C: InstanceChannel> Numbers<C> {
             supported_rates: RATES,
             basic_rates: BASIC,
             association: &ASSOCIATION,
+            power_save: self.power_save,
             listen_interval: self.listen_interval,
             tx_block_ack: Some(self.block_ack),
             policy: self.joins,

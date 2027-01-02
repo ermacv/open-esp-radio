@@ -404,6 +404,7 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
             }
             Heard::Moved => self.moved(MoveDone::Moved),
             Heard::NotBegun => self.moved(MoveDone::NotBegun),
+            Heard::Woke(open) => self.arbiter.woke(open),
         }
     }
 

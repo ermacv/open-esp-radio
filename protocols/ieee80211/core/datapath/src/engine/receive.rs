@@ -486,6 +486,11 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
         }
     }
 
+    /// When the section runs.
+    pub(super) const fn now(&self) -> Instant {
+        self.now
+    }
+
     /// The staged unit of `handle`, as it was received.
     pub(super) fn view<'u>(
         &'u self,

@@ -5,7 +5,7 @@ use oer::access_point::ArbiterPolicy;
 use oer::esp32s31::access_point::On;
 use oer::esp32s31::station::{self, Caps, Numbers, RfPolicy, Scan};
 use oer::esp32s31::station_and_access_point::{self, Each, Settings};
-use oer::station::{Decibels, ScanEnds, StaPhyRequest, StationListenInterval, Width};
+use oer::station::{Decibels, PowerSave, ScanEnds, StaPhyRequest, StationListenInterval, Width};
 use oer::time::Duration;
 use oer_hil_images_access_point::settings as ours;
 use oer_hil_images_station::settings as its;
@@ -38,6 +38,7 @@ pub static SETTINGS: Settings = Settings {
             scan_ends: ScanEnds::BehindTheLast,
             skipped_absences: 3,
             access_point_margin: Decibels::new(10),
+            power_save: PowerSave::Awake,
             listen_interval: StationListenInterval::DEFAULT,
             block_ack: &its::BLOCK_ACK,
             joins: its::JOINS,

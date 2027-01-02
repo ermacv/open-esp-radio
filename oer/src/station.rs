@@ -32,7 +32,7 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
         StaDisconnectReason, StaProfile, StaSecurity,
     },
     policy::{StaPolicy, UnmetHe},
-    request::StationListenInterval,
+    request::{PowerSave, SleepTimes, Sleeps, StationListenInterval, Wakes},
 };
 /// The secrets of a network, and how an access point is asked about an association.
 pub use oer_protocols_ieee80211_core_security_rsn::{

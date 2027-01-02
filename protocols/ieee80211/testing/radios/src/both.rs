@@ -36,10 +36,10 @@ use oer_protocols_ieee80211_core_controller::station::{
 };
 use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired, Roles};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BSS_COMMANDS, BothAddresses, BssEndWord, BssTickets, BssWord, ClientEndWord, ClientWord,
-    EndWord, EngineData, EngineOfBoth, FragmentContext, FrameEnd, GroupWindow, InterfacePolicy,
-    Part, PeerPlace, QueryWord, ReceivePolicy, Rest, STATION_COMMANDS, StationWord, Turn,
-    WatchWord, Watched,
+    BSS_COMMANDS, BothAddresses, BssCommand, BssEnd, BssEndWord, BssTickets, BssWord,
+    ClientEndWord, ClientWord, EndWord, EngineData, EngineOfBoth, FragmentContext, FrameEnd,
+    GroupWindow, InterfacePolicy, Part, PeerPlace, QueryWord, ReceivePolicy, Rest,
+    STATION_COMMANDS, StationWord, Turn, WatchWord, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -309,6 +309,7 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'p, 'id, 's, '
 pub fn own_asks<T: AccessPointTypes, K>(order: &AccessPointOrder<T, K, CLIENTS>) -> Asks {
     match order {
         AccessPointOrder::Watch(_) => Asks::WatchesAClient,
+        AccessPointOrder::Bss(BssCommand::Frame(..)) => Asks::ToAClient,
         AccessPointOrder::Bss(_) | AccessPointOrder::Client(_) | AccessPointOrder::Query(_) => {
             Asks::Another
         }
@@ -319,6 +320,7 @@ pub fn own_asks<T: AccessPointTypes, K>(order: &AccessPointOrder<T, K, CLIENTS>)
 pub fn own_ends<T: AccessPointTypes, K>(ended: &AccessPointEnded<T, K, CLIENTS>) -> EndOf {
     match ended {
         AccessPointEnded::Watch(_) => EndOf::WatchedAClient,
+        AccessPointEnded::Bss(BssEnd::Frame(..)) => EndOf::ToAClient,
         AccessPointEnded::Bss(_) | AccessPointEnded::Client(_) | AccessPointEnded::Query(_) => {
             EndOf::Another
         }
@@ -718,6 +720,7 @@ let radio = radio_lane.split(for_radio);
                                                     [one, network],
                                                     plan.silence,
                                                     plan.talks,
+                                                    plan.power_save,
                                                 ),
                                                 resources(
                                                     places,

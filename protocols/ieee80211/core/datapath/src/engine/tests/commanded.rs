@@ -107,6 +107,7 @@ pub(super) fn ends<'id>(
             StationEnd::Power(_, done) => End::Power(done),
             StationEnd::Quiet(_, done) => End::Quiet(done),
             StationEnd::Is(_, end) => End::Is(end),
+            StationEnd::Idle(_) => End::Idle,
             StationEnd::Stopped(_) => End::Stopped,
         });
     }
@@ -128,6 +129,7 @@ pub(super) enum End {
     Power(Done),
     Quiet(Done),
     Is(FrameEnd),
+    Idle,
     Stopped,
 }
 

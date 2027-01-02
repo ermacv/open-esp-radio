@@ -79,8 +79,8 @@ use oer_protocols_ieee80211_testing_radios::both::{
 use oer_protocols_ieee80211_testing_radios::engine::{MSDU, Nobody};
 use oer_protocols_ieee80211_testing_radios::network::{Air, NETWORK_ON, Network, OWN, client};
 use oer_protocols_ieee80211_testing_radios::stand::{
-    BEHIND_A_LINK, Draws, FOREVER, PortOn, STEADY, UNITS, WINDOW, channel, configuration, leaked,
-    ms, port_on, profile, retry,
+    BEHIND_A_LINK, Draws, FOREVER, PortOn, PowerSave, STEADY, UNITS, WINDOW, channel,
+    configuration, leaked, ms, port_on, profile, retry,
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
@@ -747,7 +747,7 @@ fn both_of<T: Once>(
                 grounds,
                 (
                     Each {
-                        station: || configuration([one, its_on], FOREVER, 0),
+                        station: || configuration([one, its_on], FOREVER, 0, PowerSave::Awake),
                         access_point: || access_point_configuration(ACCESS_POINT, 0),
                     },
                     &policies,
