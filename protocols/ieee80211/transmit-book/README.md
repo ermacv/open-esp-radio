@@ -14,7 +14,7 @@ categories may share one, and the queues of a category share its. A queue costs
 four octets.
 
 The book implements the engine's side of the port contract
-([`TxPort`](../../../../../../protocols/ieee80211/contracts/lower-mac/README.md)):
+([`TxPort`](../contracts/lower-mac/README.md)):
 
 - **lend** takes the free list's head and gives its memory out with its index and the
   length of its frame's front (`Room`, two words over a reference), for a queue;

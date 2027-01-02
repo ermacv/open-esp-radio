@@ -1,5 +1,5 @@
 [package]
-name = "oer-soc-espressif-esp32s31-platform-board"
+name = "oer-soc-espressif-esp32s31-board"
 description = "ESP32-S31-Function-CoreBoard-1: its conducted-power limits"
 version.workspace = true
 edition.workspace = true
@@ -8,11 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-oer-protocols-radio-regulatory = { path = "../../../../../protocols/radio/regulatory" }
+oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory" }
 
 [build-dependencies]
-oer-build-chip-facts = { path = "../../../../../build/chip/facts" }
-oer-build-chip-render = { path = "../../../../../build/chip/render" }
+oer-build-chip-facts = { path = "../../../../build/chip/facts" }
+oer-build-chip-render = { path = "../../../../build/chip/render" }
 
 [lints]
 workspace = true

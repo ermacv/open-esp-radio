@@ -278,7 +278,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
     let members = [
         // A recipe on a tool alone, whose closure is tools and portable/.
         member(
-            "soc/espressif/esp32s31/platform/layout",
+            "soc/espressif/esp32s31/layout",
             &["soc/espressif/family/contracts/layout"],
             &["build/chip/render"],
         ),
@@ -302,7 +302,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         member(
             "soc/espressif/esp32s31/hal",
             &[],
-            &["soc/espressif/esp32s31/platform/layout"],
+            &["soc/espressif/esp32s31/layout"],
         ),
         member("examples/blink", &[], &["oer"]),
         member("oer", &["portable/memory/placement"], &[]),
@@ -316,7 +316,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
                 ("hil/probes/port", "soc/espressif/family/contracts/layout"),
                 (
                     "soc/espressif/esp32s31/hal",
-                    "soc/espressif/esp32s31/platform/layout"
+                    "soc/espressif/esp32s31/layout"
                 ),
                 (
                     "soc/espressif/esp32s31/hal",
@@ -742,7 +742,7 @@ fn build_may_take(path: &str) -> bool {
 /// The edges from `build/` into a chip's code: a test that holds what the tool
 /// renders against what the chip's code has.
 const BUILD_ON_A_CHIP: [&str; 3] = [
-    "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-platform-layout (soc/espressif/esp32s31/platform/layout)",
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-layout (soc/espressif/esp32s31/layout)",
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-memory-map (soc/espressif/family/memory-map)",
 ];
@@ -1066,7 +1066,7 @@ port = { package = "oer-soc-espressif-family-contracts-platform", version = "1" 
 [build-dependencies]
 facts = { package = "oer-build-chip-facts", version = "1" }
 [target.'cfg(unix)'.build-dependencies]
-layout = { package = "oer-soc-espressif-esp32s31-platform-layout", version = "1", optional = true }
+layout = { package = "oer-soc-espressif-esp32s31-layout", version = "1", optional = true }
 [dev-dependencies]
 hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
 "#,
@@ -1097,8 +1097,8 @@ hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
             &[],
         ),
         member(
-            "soc/espressif/esp32s31/platform/layout",
-            "oer-soc-espressif-esp32s31-platform-layout",
+            "soc/espressif/esp32s31/layout",
+            "oer-soc-espressif-esp32s31-layout",
             Built::Library,
             &[],
         ),
@@ -1114,7 +1114,7 @@ hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
         forbidden_edges(&with_build_edges(members), family_reaches_a_chip),
         BTreeSet::from([(
             "soc/espressif/family/platform/runtime".to_owned(),
-            "soc/espressif/esp32s31/platform/layout".to_owned()
+            "soc/espressif/esp32s31/layout".to_owned()
         )])
     );
 }

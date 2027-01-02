@@ -1129,7 +1129,7 @@ lost with their fate unknown (`DataLoss::Indeterminate`), and withdraws
 what rests behind it, so every frame laid is accounted for once.
 
 The plane over the product's book of buffers is tested with the book
-(`tests/plane.rs` of `oer-soc-espressif-family-radio-ieee80211-transmit-book`),
+(`tests/plane.rs` of `oer-protocols-ieee80211-transmit-book`),
 which knows both.
 
 **What goes ahead of a chain** the upper MAC's `ProtectionPolicy` selects by the protection of the

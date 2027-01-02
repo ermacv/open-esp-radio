@@ -15,7 +15,7 @@
 //! An invalid derived window is rejected during constant evaluation:
 //!
 //! ```compile_fail,E0080
-//! use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
+//! use oer_soc_espressif_esp32s31_layout::LAYOUT;
 //! use oer_soc_espressif_family_memory_map::Layout;
 //! const INVALID: Layout = Layout { bootstrap_psram_bytes: u32::MAX, ..LAYOUT };
 //! const _: () = if let Some(fault) = INVALID.fault() { panic!("{}", fault.message()); };

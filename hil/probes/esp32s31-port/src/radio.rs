@@ -14,13 +14,13 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, Mbm, Permitted, PowerLimits, RegulatoryDomain};
+use oer_soc_espressif_esp32s31_board as board;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::RadioClocks;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_platform_board as board;
 
 /// The data level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.

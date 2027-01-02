@@ -62,6 +62,7 @@ use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopAnswers, Radi
 use oer_protocols_ieee80211_runtime::secret;
 use oer_protocols_ieee80211_runtime::secret::Asker;
 use oer_protocols_ieee80211_runtime::station_alone::chains::{Counted, Hears as _};
+use oer_protocols_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
 use oer_protocols_network_contracts_ethernet::{Bringer, FrameSource};
 use oer_protocols_radio_regulatory::Mbm;
 use oer_soc_espressif_esp32s31_composition::start::SystemClock;
@@ -81,7 +82,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PassFailed, PhyTargets, Release};
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
 
 /// Where a received unit of a role's buffers comes home: the buffers lie in the chip's window.
 pub trait Lends: Home<Brand: Brand<Window = DmaWindow>> {}

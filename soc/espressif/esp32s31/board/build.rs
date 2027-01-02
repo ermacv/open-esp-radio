@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     let (facts, files) = oer_build_chip_facts::tracked::facts("esp32s31")?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     for file in files {
         println!("cargo:rerun-if-changed={}", root.join(file).display());
     }

@@ -35,6 +35,7 @@ use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{AggregatePpdu, PhyRate, Seal};
+use oer_protocols_ieee80211_transmit_book::{Device as _, Laid, Links as _};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
@@ -47,7 +48,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Laid, Links as _};
 
 use super::rates::{Minted, minting};
 use super::{Devices, Made, Pair, Start, Step, Structures, structure, unused};

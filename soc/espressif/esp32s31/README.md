@@ -8,7 +8,7 @@ The chip implementation, from its facts up to what an image on `oer` starts with
 | Facts | [`registers/`](registers/README.md), [`facts/`](facts/README.md), `vendor/`, [`knowledge/`](knowledge/README.md) | The register model, chip, module and board facts, vendor pins, hardware-free chip knowledge |
 | PAC | [`pac/`](pac/README.md) | Sourced hardware geometry, typed access and one root claim |
 | HAL | [`hal/`](hal/README.md) | Owners and hardware atoms: `system`, `power`, `peripherals` |
-| Platform | [`platform/layout/`](platform/layout/README.md), [`platform/board/`](platform/board/README.md) | The address map, the board's settings |
+| Layout and board | [`layout/`](layout/README.md), [`board/`](board/README.md) | The address map, the board's settings |
 | First image | [`bootstrap/`](bootstrap/README.md) | Cold boot |
 | Radio clocks | [`drivers/radio/clocks/`](drivers/radio/clocks/README.md) | The words by which the modem is clocked, the guards of its modules and what each shows |
 | Drivers | [`drivers/radio/phy/`](drivers/radio/phy/README.md) | Calibration, tracking, retained state and RF lifecycle |

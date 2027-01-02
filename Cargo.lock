@@ -1506,7 +1506,7 @@ dependencies = [
  "oer-build-chip-boot-chain",
  "oer-build-chip-facts",
  "oer-host-os-files",
- "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-memory-map",
  "serde",
@@ -2248,8 +2248,8 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2386,23 +2386,23 @@ dependencies = [
  "oer-protocols-ieee80211-core-roles-ap",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-board",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
 [[package]]
@@ -4477,6 +4477,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-protocols-ieee80211-transmit-book"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-memory-dma",
+ "oer-portable-records-contracts-events",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-testing-conformance",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
+]
+
+[[package]]
 name = "oer-protocols-ieee80211-wire"
 version = "0.1.0"
 dependencies = [
@@ -4588,6 +4607,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-board"
+version = "0.1.0"
+dependencies = [
+ "oer-build-chip-facts",
+ "oer-build-chip-render",
+ "oer-protocols-radio-regulatory",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-bootstrap"
 version = "0.1.0"
 dependencies = [
@@ -4619,7 +4647,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-knowledge",
- "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
@@ -4903,6 +4931,7 @@ dependencies = [
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-testing-conformance",
  "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
@@ -4913,7 +4942,6 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "static_assertions",
 ]
 
@@ -5101,20 +5129,20 @@ dependencies = [
  "oer-protocols-ieee80211-core-security-rsn",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-board",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-radio-ieee80211-policy",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
 [[package]]
@@ -5310,6 +5338,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-layout"
+version = "0.1.0"
+dependencies = [
+ "oer-build-chip-render",
+ "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-memory-map",
+ "oer-soc-espressif-family-stage-two",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-pac"
 version = "0.1.0"
 dependencies = [
@@ -5343,25 +5381,6 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-platform-board"
-version = "0.1.0"
-dependencies = [
- "oer-build-chip-facts",
- "oer-build-chip-render",
- "oer-protocols-radio-regulatory",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-platform-layout"
-version = "0.1.0"
-dependencies = [
- "oer-build-chip-render",
- "oer-soc-espressif-family-contracts-layout",
- "oer-soc-espressif-family-memory-map",
- "oer-soc-espressif-family-stage-two",
 ]
 
 [[package]]
@@ -5591,25 +5610,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-family-radio-ieee80211-transmit-book"
-version = "0.1.0"
-dependencies = [
- "oer-portable-memory-dma",
- "oer-portable-records-contracts-events",
- "oer-portable-time-values",
- "oer-portable-values-bounded",
- "oer-protocols-ieee802-wire",
- "oer-protocols-ieee80211-contracts-lower-mac",
- "oer-protocols-ieee80211-core-datapath",
- "oer-protocols-ieee80211-core-upper-mac",
- "oer-protocols-ieee80211-testing-conformance",
- "oer-protocols-ieee80211-testing-model",
- "oer-protocols-ieee80211-wire",
- "oer-protocols-radio-contracts-installation",
- "oer-protocols-radio-regulatory",
-]
-
-[[package]]
 name = "oer-soc-espressif-family-radio-modem-clock"
 version = "0.1.0"
 dependencies = [
@@ -5707,6 +5707,7 @@ dependencies = [
  "oer-protocols-ieee80211-core-installation",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
@@ -5726,7 +5727,6 @@ dependencies = [
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "oer-tools-test-passes-told",
 ]
 
@@ -5896,6 +5896,7 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
@@ -5905,7 +5906,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
 [[package]]
