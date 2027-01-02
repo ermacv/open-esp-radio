@@ -1072,7 +1072,7 @@ fn bt_hci_controller_scan_checks_paths_and_grouped_imports_not_comments_or_strin
 /// Every network package and the workspace packages it may take, normal or
 /// build: the codec stands on `oer-portable-values-wire` and the IEEE 802 wire alone
 /// and the contract on the two.
-const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
+const NETWORK_LAYERS: [(&str, &[&str]); 6] = [
     (
         "protocols/network/wire",
         &[
@@ -1097,12 +1097,24 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
             "oer-portable-memory-hand-over",
             "oer-portable-values-bounded",
             "oer-portable-records-contracts-events",
+            "oer-portable-time-chance",
             "oer-portable-time-values",
             "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
             "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
             "oer-portable-memory-placement",
+        ],
+    ),
+    // An application's protocol: it stands on its messages alone, and knows neither the network's core nor its sockets.
+    (
+        "protocols/network/mdns/core",
+        &[
+            "oer-portable-memory-placement",
+            "oer-portable-time-chance",
+            "oer-portable-time-values",
+            "oer-portable-values-bounded",
+            "oer-protocols-network-wire",
         ],
     ),
     (

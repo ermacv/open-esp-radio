@@ -123,6 +123,41 @@ impl<'a> Label<'a> {
     }
 }
 
+/// A label in memory of its own, for one that is made.
+#[derive(Clone, Copy, Debug)]
+pub struct KeptLabel {
+    octets: [u8; LABEL],
+    /// One at the least.
+    length: Length<LABEL>,
+}
+
+impl KeptLabel {
+    /// `label`, to begin with.
+    #[must_use]
+    pub fn of(label: Label<'_>) -> Self {
+        let mut made = Self {
+            octets: [0; LABEL],
+            length: Length::ZERO,
+        };
+        made.append(label.0);
+        made
+    }
+
+    /// What of `octets` a label has room for goes behind what is there.
+    pub fn append(&mut self, octets: &[u8]) {
+        let at = self.length.get();
+        for (place, octet) in self.octets.iter_mut().skip(at).zip(octets) {
+            *place = *octet;
+        }
+        self.length = Length::clamped(at.saturating_add(octets.len()));
+    }
+
+    #[must_use]
+    pub fn label(&self) -> Label<'_> {
+        Label(self.length.prefix(&self.octets))
+    }
+}
+
 const LOCAL: &[u8] = b"local";
 
 /// By which protocol a service is reached. SOURCE: RFC 6763, 4.1.2.
@@ -174,6 +209,16 @@ impl<'a> ServiceKind<'a> {
             Some(application) => Some(Self { application, over }),
             None => None,
         }
+    }
+
+    /// Whether it is `other`: case says nothing (RFC 6763, 7).
+    #[must_use]
+    pub const fn is(self, other: ServiceKind<'_>) -> bool {
+        let over = matches!(
+            (self.over, other.over),
+            (Over::Tcp, Over::Tcp) | (Over::Udp, Over::Udp)
+        );
+        over && self.application.0.eq_ignore_ascii_case(other.application.0)
     }
 
     const fn labels(self) -> [&'a [u8]; 2] {

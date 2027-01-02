@@ -12,6 +12,7 @@
 //! stops its timer and says nothing. Here another's report is not read, and ours goes too: a frame more for a query, and a
 //! switch that looks who is in a group hears each of its hosts. The owner's word, 2027-01-02.
 
+use oer_portable_time_chance::Chance;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::RowIndex;
 use oer_portable_values_wire::{Error, Writer};
@@ -20,7 +21,6 @@ use oer_protocols_network_wire::address::{Ipv4Address, Ipv4Group};
 use oer_protocols_network_wire::igmp::{self, Query, RecordType, Said, Version};
 
 use crate::block::CoreBrand;
-use crate::random::Random;
 use crate::serial::{Serial, Serials};
 use crate::tcp::noted::Has;
 
@@ -295,7 +295,7 @@ pub struct Memberships<'m> {
     second: Option<Instant>,
     /// Of what is owed now: what was granted before a change is another's.
     serial: Option<Serial>,
-    random: Random,
+    random: Chance,
 }
 
 /// No place is free.
@@ -310,7 +310,7 @@ impl<'m> Memberships<'m> {
             answers: When::Now,
             second: None,
             serial: None,
-            random: Random::of(0),
+            random: Chance::of(0),
         };
         made.forget();
         made
@@ -538,7 +538,7 @@ pub(crate) mod sealed {
 
     impl Hears for Memberships<'_> {
         fn begins(&mut self, seed: u64) {
-            self.random = Random::of(seed);
+            self.random = Chance::of(seed);
         }
 
         fn forget(&mut self) {
