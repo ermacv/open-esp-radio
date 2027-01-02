@@ -1,0 +1,40 @@
+# The chip's sleep
+
+`oer-soc-espressif-esp32s31-sleep`: the chip asleep and back, under a program that runs from the PSRAM.
+One operation, `sleep`, goes down the levels that its depth needs, asks the power unit, and comes back up in the reverse.
+
+| Level | Needed for | Its end |
+| --- | --- | --- |
+| The interrupts of hart 0 masked | both depths | on again |
+| The LP system's fast clock on the RC oscillator (`lp-clocks`, `RcFast`) | a deep one: the power unit and the watchdog work by it, and the crystal goes off | the crystal again |
+| The harts on the crystal, their PLL off (`cpu-clock`, `OnCrystal`) | a deep one | the PLL calibrated, the harts on it |
+| The fetch over the cache shut, the PSRAM out of its clocks (`Psram::unclocked`) | a deep one | the clocks, then the fetch |
+| The power unit's request (`oer_soc_espressif_family_drivers_pmu::sleep`) | both | woken, or refused |
+
+Each level is a guard of its device's driver, so a step that is refused takes back those before it. Behind them the 480 MHz PLL is calibrated, and the system
+timer, which stands in a deep sleep, goes forward by the time it missed.
+
+What the caller holds, it shows by what it lends:
+
+- the clock tree whole (`BootClockTree`): every share came back for it, the console's and the voltage loop's among them, so the
+  console is off USB, the loop is stopped and nobody reads the flash;
+- the radio's parts: the radio is at rest;
+- hart 1's parts: it was never started;
+- its own task stack in the SRAM: the image's build refuses another.
+
+Each way back is tried three times at the most, each within 50 ms (`TRIES`), far below the watchdog. What does not come is told:
+
+- the harts' PLL, the LP clock or the 480 MHz PLL: `sleep` answers `Ended::Down` with what was observed. The program goes on from the PSRAM, on the
+  crystal if need be, and there is no 160 MHz reference for what needs one. What follows is the program's word;
+- the PSRAM's: there is nobody to return to, for the caller's code lies in it. The caller lends the way out, which does not return and lies in the
+  SRAM (`oer_soc_espressif_esp32s31_composition::start::memory_without_clock`): it records the failed wait and resets the chip.
+
+A sleep that nothing ends is ended by the RTC watchdog, which has to be told to count in a sleep.
+
+**The time given back is as good as the slow clock's rate.** The bootstrap measures it once. On one board it was told from 142 911 to
+143 684 Hz at the starts of one day, half a percent, and over 111 s of sleep the time came back 0.5 s too long. So a second slept may be some five
+milliseconds wrong, and the errors add up. How old a rate may be is the caller's to say. The time is rounded down.
+
+An interrupt whose alarm fell due in the sleep comes as the interrupts are on again, once.
+
+SOURCE: `HW_S31_DEEP_SLEEP_WAKES_20270102`, `HW_S31_SLEPT_TIME_GIVEN_BACK_20270102`.

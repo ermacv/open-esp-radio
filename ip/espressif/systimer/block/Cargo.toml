@@ -12,6 +12,7 @@ readme = "README.md"
 [dependencies]
 oer-ip-espressif-systimer-access-order = { path = "../access-order" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 
 [build-dependencies]

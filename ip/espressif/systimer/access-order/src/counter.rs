@@ -203,5 +203,45 @@ pub fn read(latch: &impl CounterLatch) -> Result<Count, Unverified> {
     Err(Unverified { floor })
 }
 
+/// The load of the counter, which one owner has.
+pub trait CounterLoad {
+    /// The counter stands at `at` from here.
+    fn load(&mut self, at: Count);
+}
+
+/// What became of a [`forward`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Forwarded {
+    Moved,
+    /// The span was shorter than [`LEAST_FORWARD`], and the counter was let alone.
+    TooShort,
+}
+
+/// The shortest span that the counter is moved by: far longer than the counter goes on between its last reading and
+/// its load, so that no reader sees it behind an earlier reading.
+pub const LEAST_FORWARD: Duration = Duration::from_micros(100);
+
+/// The counter of `latch` forward by `span`: a time that passed while it stood. It is given a span and no count, and
+/// never goes back. It loses the few steps that it makes between its reading and its load.
+///
+/// An alarm whose target the counter jumps over is raised by it, once (SOURCE(esp32s31):
+/// `HW_S31_SLEPT_TIME_GIVEN_BACK_20270102`).
+///
+/// Nobody else reads or strobes the latch meanwhile, and no interrupt comes between: the caller holds both harts.
+pub fn forward<L: CounterLatch>(
+    latch: &L,
+    counter: &mut impl CounterLoad,
+    span: Duration,
+) -> Forwarded {
+    if span < LEAST_FORWARD {
+        return Forwarded::TooShort;
+    }
+    let steps = Counts::new(span.as_micros().saturating_mul(L::RATE.micro().count()));
+    counter.load(Count::new(
+        count(latch).count().saturating_add(steps.count()),
+    ));
+    Forwarded::Moved
+}
+
 #[cfg(test)]
 mod tests;

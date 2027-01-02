@@ -23,9 +23,13 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu::PmuBootClock, pmu::PmuCoreSupply,
 };
 use oer_soc_espressif_esp32s31_testing_models::pll::CPU_PLL_CALIBRATED;
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{
+    BootBudget, BootDeadline, BootWait, TICK, Tries, WaitFailure,
+};
 
-use super::{ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, bring_up, take_down};
+use super::{
+    Back, ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, OnCrystal, bring_up, take_down,
+};
 use model::{ClockTree, PMU, Pair, Seen, Selector, Staged, Tie};
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
@@ -120,6 +124,10 @@ enum Then {
     Nothing,
     /// The clock down, and brought up again.
     DownAndUp,
+    /// On the crystal for the life of the guard, whose end loses so many calibrations.
+    OnCrystal {
+        lost: u32,
+    },
 }
 
 impl Run {
@@ -137,13 +145,13 @@ impl Run {
             .collect()
     }
 
-    /// The bring-up's first five writes are the PMU's active state: the system
+    /// The bring-up's first six writes are the PMU's active state: the analog I²C's power, the system
     /// clock's gate, the C channel and the bias on, then the supplies, the harts' and
     /// the LP system's: the vendor's code 26, driving regulators that are on. What it
     /// writes after them.
     fn after_the_active_state(&self) -> Vec<Access> {
         let writes = self.writes();
-        let Some((state, rest)) = writes.split_first_chunk::<5>() else {
+        let Some((state, rest)) = writes.split_first_chunk::<6>() else {
             panic!("the active state is written");
         };
         assert!(state.iter().all(|write| write.region == PMU));
@@ -152,6 +160,11 @@ impl Run {
         let stored = |by: fn(&Probe) -> bool| {
             assert_eq!(state.iter().find_map(|write| write.by(by)), Some(true));
         };
+        stored(|at| {
+            Active::new(Block::hooked(at))
+                .read_hp_active_hp_ck_power()
+                .hp_active_xpd_bb_i2c()
+        });
         stored(|at| {
             Active::new(Block::hooked(at))
                 .read_hp_active_sysclk()
@@ -296,10 +309,28 @@ fn run_then(tree: ClockTree, found: Found, then: Then) -> Run {
             };
         }
         let answered = up!();
-        let again = (then == Then::DownAndUp).then(|| {
-            let down = take_down(devices!(), WAITS, &deadline);
-            (down, up!())
-        });
+        let back = Back {
+            root: ROOT,
+            dividers: DIVIDERS,
+            pll: Some(PAIR),
+            tries: Tries {
+                times: core::num::NonZeroU8::MIN.saturating_add(2),
+                each: budget,
+            },
+        };
+        let again = match then {
+            Then::Nothing => None,
+            Then::DownAndUp => {
+                let down = take_down(devices!(), WAITS, &deadline);
+                Some((down, up!()))
+            }
+            Then::OnCrystal { lost } => {
+                let level = OnCrystal::of(devices!(), back, &ticking)
+                    .unwrap_or_else(|not| panic!("on the crystal: {not:?}"));
+                log.answers().calibration.loses(lost);
+                Some((Ok(()), level.end().map(|()| ClockStart::SetUp)))
+            }
+        };
         (answered, again)
     };
     Run {
@@ -344,8 +375,11 @@ fn assert_set_up(seen: &[Seen]) {
 /// set-up's, step for step.
 #[test]
 fn a_clock_taken_down_comes_back_as_the_first_time() {
-    for found in [Found::Rom, Found::Loader] {
-        let run = run_then(tree(UPDATE, CALIBRATION), found, Then::DownAndUp);
+    for (found, then) in [Found::Rom, Found::Loader]
+        .into_iter()
+        .flat_map(|found| [Then::DownAndUp, Then::OnCrystal { lost: 0 }].map(|then| (found, then)))
+    {
+        let run = run_then(tree(UPDATE, CALIBRATION), found, then);
         assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
         let seen = run.seen();
         let (first, rest) = seen.split_at(10);
@@ -501,4 +535,28 @@ fn an_update_that_never_lets_the_next_start_is_a_named_timeout_unstarted() {
             .iter()
             .any(|seen| matches!(seen, Seen::Update(..)))
     );
+}
+
+/// A PLL whose first calibration is lost is back at the second try; one that never calibrates is told after the last, the
+/// harts on the crystal.
+#[test]
+fn a_cpu_pll_comes_back_at_a_later_try_or_is_told() {
+    let run = run_then(
+        tree(UPDATE, CALIBRATION),
+        Found::Loader,
+        Then::OnCrystal { lost: 1 },
+    );
+    assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
+    let run = run_then(
+        tree(UPDATE, CALIBRATION),
+        Found::Loader,
+        Then::OnCrystal { lost: 3 },
+    );
+    let Some((Ok(()), Err(CpuClockFailure::Wait(WaitFailure::TimedOut(_))))) = run.again else {
+        panic!("told: {:?}", run.again);
+    };
+    assert!(!run.seen().iter().rev().take(2).any(|seen| matches!(
+        seen,
+        Seen::Update(staged) if staged.root != RegSocClkSel::Xtal
+    )));
 }

@@ -23,7 +23,7 @@ mod sources;
 mod tests;
 mod tick;
 
-pub use gates::LowPowerGates;
+pub use gates::{LowPowerGates, ShutLowPowerGates};
 /// What the block's words stand on, and the states of a gate that [`LowPowerGates`] takes.
 pub use oer_soc_espressif_esp32s31_pac::{dictionaries::ClockGate, modem_lpcon::clocks};
 pub use sources::{LowPowerSources, WifiSource};

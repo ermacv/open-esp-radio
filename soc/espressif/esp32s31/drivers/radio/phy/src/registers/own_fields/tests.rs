@@ -19,14 +19,9 @@ fn the_take_down_switches_power_enables_and_resets_off() {
             .modem_syscon_radio
             .read(hardware.phy.proof())
             .read_wifi_bb_cfg();
-        (
-            baseband.wifi_enable(),
-            baseband.bit_28_opaque(),
-            ActivePower::new(parts.pmu_active_ck_power.lent()).frontend_baseband_i2c_powered(),
-        )
+        (baseband.wifi_enable(), baseband.bit_28_opaque())
     });
-    let (wifi, mac, baseband_i2c) = read;
-    assert!(!baseband_i2c, "the baseband's analog-I2C power off");
+    let (wifi, mac) = read;
     assert_eq!(wifi, WifiEnable::Disabled);
     assert_eq!(mac, Bit28Opaque::Disabled);
 }

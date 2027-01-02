@@ -7,7 +7,9 @@
 use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_services_light_sleep::{AskRecord, AskRest, Last, Request, Rest, Sleep, Turns};
+use oer_hil_services_light_sleep::{
+    AskRecord, AskRest, Ended, How, Last, Request, Rest, Sleep, Turns,
+};
 use oer_protocols_hil_protocol::{GetBootStatus, ResetReason};
 use oer_protocols_host_link_wire::Service as _;
 
@@ -34,6 +36,32 @@ const CASES: &[Case] = &[
         within: Duration::from_secs(120),
         run: psram_rests,
     },
+    Case {
+        name: "a-shallow-sleep-wakes",
+        within: Duration::from_secs(120),
+        run: |cx| wakes(cx, How::Shallow, &[(10, 1_000)]),
+    },
+    Case {
+        name: "a-deep-sleep-wakes",
+        within: Duration::from_secs(600),
+        run: |cx| {
+            wakes(
+                cx,
+                How::Deep,
+                &[(1, 1_000), (100, 10), (100, 100), (100, 1_000)],
+            )
+        },
+    },
+    Case {
+        name: "an-alarm-that-falls-due-in-a-sleep-comes-once",
+        within: Duration::from_secs(120),
+        run: alarms,
+    },
+    Case {
+        name: "a-thousand-deep-sleeps-wake",
+        within: Duration::from_secs(600),
+        run: |cx| wakes(cx, How::Deep, &[(1_000, 10)]),
+    },
 ];
 
 fn main() -> oer_hil_host_harness::Main {
@@ -56,6 +84,8 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Sleep {
             times: 0,
             for_ms: 0,
+            how: How::Shallow,
+            alarm_ms: None,
         },
         ANSWER,
     )?;
@@ -69,6 +99,8 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let asked = Sleep {
             times: 1,
             for_ms: TEN_MINUTES_MS,
+            how: How::Shallow,
+            alarm_ms: None,
         };
         cx.call(asked, ANSWER)?;
         let began = Instant::now();
@@ -139,6 +171,108 @@ fn psram_rests(cx: &mut Cx<'_>) -> Result<(), Failure> {
         };
         if turns != whole {
             return Err(Failure::Fail(format!("the PSRAM did not rest: {turns:?}")));
+        }
+    }
+    Ok(())
+}
+
+/// How long the program waits for a question behind its sleeps, and ends by the watchdog then.
+const UNHEARD: Duration = Duration::from_secs(30);
+
+/// What a sleep takes beside its time, at the most: the pattern written and read, and the levels. A thousand of 10 ms
+/// took 21 s.
+const A_SLEEP: Duration = Duration::from_millis(15);
+/// From the ask to the first sleep, and from the last to the console.
+const AROUND: Duration = Duration::from_secs(1);
+/// The bit of the LP timer among the power unit's wake causes.
+///
+/// SOURCE: `soc/espressif/esp32s31/registers/dictionaries.toml`, `PMU_WAKE_SOURCE`.
+const BY_THE_TIMER: u32 = 1 << 13;
+
+/// `times` sleeps of `for_ms`, asked for as `how`: the record of them, and whether the same boot told it. One that
+/// does not end is ended by the watchdog, and the next start has the record.
+fn sleeps(cx: &mut Cx<'_>, how: How, of: (u16, u32)) -> Result<(Last, bool), Failure> {
+    sleeps_with(cx, how, of, None)
+}
+
+/// As [`sleeps`], with an alarm armed so many milliseconds ahead before each.
+fn sleeps_with(
+    cx: &mut Cx<'_>,
+    how: How,
+    (times, for_ms): (u16, u32),
+    alarm_ms: Option<u32>,
+) -> Result<(Last, bool), Failure> {
+    let asked = Sleep {
+        times,
+        for_ms,
+        how,
+        alarm_ms,
+    };
+    cx.call(asked, ANSWER)?;
+    cx.leaves_its_boot(ANSWER)?;
+    let each = Duration::from_millis(for_ms.into()).saturating_add(A_SLEEP);
+    std::thread::sleep(AROUND.saturating_add(each.saturating_mul(times.into())));
+    let same_boot = match cx.console_returned() {
+        Ok(()) => true,
+        Err(_) => {
+            cx.follow_restart_unread(UNHEARD.saturating_add(WATCHDOG))?;
+            false
+        }
+    };
+    let last = record(cx)?;
+    cx.measure(
+        format!("{how:?}-{times}-of-{for_ms}-ms"),
+        serde_json::json!({ "same_boot": same_boot, "record": last }),
+    );
+    Ok((last, same_boot))
+}
+
+/// Whether each of `last`'s sleeps was ended by its timer, on the one boot, and the PSRAM held what it held.
+fn woke(last: &Last, same_boot: bool) -> bool {
+    let whole = Last {
+        begun: last.asked,
+        ended: last.asked,
+        woke: last.asked,
+        refused: 0,
+        outcome: Some(Ended::Woke(BY_THE_TIMER)),
+        wrong: 0,
+        ..*last
+    };
+    same_boot && *last == whole
+}
+
+/// Each of `turns`, so many sleeps of so many milliseconds, asked for as `how`: every one has to be ended by its timer.
+fn wakes(cx: &mut Cx<'_>, how: How, turns: &[(u16, u32)]) -> Result<(), Failure> {
+    for &of in turns {
+        let (last, same_boot) = sleeps(cx, how, of)?;
+        if !woke(&last, same_boot) {
+            return Err(Failure::Fail(format!(
+                "a sleep did not end by its timer, on the same boot {same_boot}: {last:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// How often each of the alarms is tried, and the length of each sleep.
+const ALARMS: (u16, u32) = (20, 100);
+/// How far from the sleep's end an alarm that fell due in it may come, in microseconds: the interrupts are on again at
+/// once, ahead of the program's own look at the time.
+const AT_ONCE_US: u32 = 100;
+
+/// An alarm that falls due in a deep sleep comes at once behind it, and once. One that falls due a minute behind it
+/// does not come.
+fn alarms(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (times, for_ms) = ALARMS;
+    for (alarm_ms, comes) in [(for_ms / 2, times), (60_000, 0)] {
+        let (last, same_boot) = sleeps_with(cx, How::Deep, ALARMS, Some(alarm_ms))?;
+        let at_once = last
+            .alarm_after_us
+            .is_none_or(|[_, latest]| latest <= AT_ONCE_US);
+        if !woke(&last, same_boot) || last.alarms != comes || !at_once {
+            return Err(Failure::Fail(format!(
+                "of an alarm {alarm_ms} ms ahead of a sleep of {for_ms} ms, {comes} were to come: {last:?}"
+            )));
         }
     }
     Ok(())
