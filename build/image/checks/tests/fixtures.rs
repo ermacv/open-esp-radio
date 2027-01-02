@@ -21,7 +21,7 @@ use object::{
     SymbolScope,
 };
 use oer_build_repository_toolchain::Tool;
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 #[expect(dead_code, reason = "this test uses the parts it needs")]
 mod build;

@@ -1,6 +1,6 @@
 //! The checkout of this repository a tool acts on ([`Checkout`]), and Git
 //! ([`git`]), which every repository tool runs through
-//! `oer-os-process`.
+//! `oer-host-os-process`.
 
 #![forbid(unsafe_code)]
 

@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 oer-lab-cli = { path = "../cli" }
 oer-lab-service = { path = "../service" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-process = { path = "../../host-os/process" }
 
 [lints]
 workspace = true

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use oer_host_os_process::Parent;
 use oer_lab_client::{
     client::{Client, Event, Running},
     protocol::Operation,
@@ -26,7 +27,6 @@ use oer_lab_records::{
         StationProfile, StationSecurity, StationTells,
     },
 };
-use oer_os_process::Parent;
 
 use crate::{
     Result,
@@ -101,7 +101,7 @@ fn end(running: Running) -> Result<serde_json::Value> {
 fn echoes(client: &mut Client, ping: impl Fn(EchoCount) -> Operation) -> Result<Vec<u32>> {
     let mut all = Vec::new();
     for _ in 0..SERIES {
-        oer_os_process::check_cancelled()?;
+        oer_host_os_process::check_cancelled()?;
         all.extend(answered(&crate::service::run(
             client,
             ping(EchoCount::Ten),

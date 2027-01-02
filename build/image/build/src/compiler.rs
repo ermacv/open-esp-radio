@@ -22,7 +22,7 @@ use std::{
 
 use crate::{Result, instrumentation::Instrumentation, target_features::TargetFeatures};
 use oer_build_repository_toolchain::Tool;
-use oer_os_process::{Parent, Program};
+use oer_host_os_process::{Parent, Program};
 
 /// The image compiler setup of an image under `policy` with the classes of
 /// `instrumentation`, built from the tree at `root` with the image linker's
@@ -57,7 +57,7 @@ pub const BUILD_ROOT_ENV: &str = "OER_BUILD_ROOT";
 /// The variables that place [`host_build_root`], in the order it reads them.
 pub const BUILD_ROOT_VARIABLES: [&str; 3] = [
     BUILD_ROOT_ENV,
-    oer_os_files::xdg::Base::Cache.variable(),
+    oer_host_os_files::xdg::Base::Cache.variable(),
     "HOME",
 ];
 
@@ -69,9 +69,9 @@ pub fn host_build_root() -> Result<PathBuf> {
 }
 
 fn host_build_root_in(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<PathBuf> {
-    oer_os_files::xdg::overridable_in(
+    oer_host_os_files::xdg::overridable_in(
         BUILD_ROOT_ENV,
-        oer_os_files::xdg::Base::Cache,
+        oer_host_os_files::xdg::Base::Cache,
         "build",
         variable,
     )
@@ -115,7 +115,7 @@ pub fn seed_build_cache(parent: Parent, from: &Path, to: &Path) -> Result<()> {
     if target.join("fw").exists() {
         return Err(format!("{} already has a build cache", to.display()).into());
     }
-    oer_os_process::run(
+    oer_host_os_process::run(
         parent,
         Program::new("cp")
             .args(["-a", "--reflink=auto"])
@@ -131,16 +131,16 @@ pub fn seed_build_cache(parent: Parent, from: &Path, to: &Path) -> Result<()> {
 pub(crate) fn compile_cache_request(cache: &Path) -> crate::exclusion::Request<PathBuf> {
     crate::exclusion::Request {
         path: cache.join("build.lock"),
-        mode: oer_os_process::lock::Mode::Exclusive,
+        mode: oer_host_os_process::lock::Mode::Exclusive,
         moved: crate::exclusion::IN_THE_CHECKOUT,
     }
 }
 
 /// The lock of the compile cache `cache`, the next build waiting for it.
 /// The thin line of [`compile_cache_request`].
-pub fn lock_compile_cache(cache: &Path) -> Result<oer_os_process::lock::FileLock> {
+pub fn lock_compile_cache(cache: &Path) -> Result<oer_host_os_process::lock::FileLock> {
     let request = compile_cache_request(cache);
-    oer_os_process::lock::FileLock::wait(&request.path, request.mode, request.moved, || {
+    oer_host_os_process::lock::FileLock::wait(&request.path, request.mode, request.moved, || {
         eprintln!("waiting for another build in {}", cache.display())
     })
     .map_err(|error| error.to_string().into())
@@ -269,7 +269,7 @@ pub(crate) fn build_host_tool(
     ] {
         command.env_remove(variable);
     }
-    oer_os_process::run(parent, &mut command)
+    oer_host_os_process::run(parent, &mut command)
         .map_err(|error| format!("building {binary} of {} failed: {error}", root.display()))?;
     Ok(target_dir.join(HOST_PROFILE).join(binary))
 }

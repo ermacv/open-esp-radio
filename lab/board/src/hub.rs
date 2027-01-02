@@ -14,11 +14,11 @@
 
 use std::path::{Path, PathBuf};
 
+use oer_host_os_files::FileSystem;
 use oer_lab_model::{
     Hub, Stand,
     hubs::{HubStatus, PortNumber},
 };
-use oer_os_files::FileSystem;
 
 use oer_board_device::host::{self, Unreadable};
 
@@ -212,7 +212,7 @@ fn port_node(
         }
         let node = directory.join(entry).join(&name);
         if host::present(&node, fs.metadata(&node))?
-            .is_some_and(|node| node.kind == oer_os_files::Kind::Directory)
+            .is_some_and(|node| node.kind == oer_host_os_files::Kind::Directory)
         {
             return Ok(Some(node));
         }

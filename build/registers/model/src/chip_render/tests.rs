@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 use oer_build_registers_shape::{mmio::render::name_prefix, names};
 

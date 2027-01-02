@@ -24,7 +24,7 @@ use oer_protocols_host_link_wire::{
 };
 use serde::de::DeserializeOwned;
 
-use oer_os_clock::{VirtualTime, WaitClock};
+use oer_host_os_clock::{VirtualTime, WaitClock};
 
 use crate::{Link, Shared};
 

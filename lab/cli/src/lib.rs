@@ -52,7 +52,11 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub(crate) fn owner(&self, parent: oer_os_process::Parent, ctx: &Checkout) -> Result<String> {
+    pub(crate) fn owner(
+        &self,
+        parent: oer_host_os_process::Parent,
+        ctx: &Checkout,
+    ) -> Result<String> {
         Ok(oer_lab_client::owner::resolve(parent, self.owner.as_deref(), &ctx.root)?.to_string())
     }
 }
@@ -130,20 +134,20 @@ enum FixtureCli {
 
 /// `cargo stand __command-tree`: every `cargo stand` command path with its
 /// subcommands and long flags, as JSON, for the documentation check.
-fn command_tree() -> Vec<oer_os_command_line::CommandNode> {
+fn command_tree() -> Vec<oer_host_os_command_line::CommandNode> {
     use clap::CommandFactory as _;
-    oer_os_command_line::command_tree(&Cli::command(), &[String::from("stand")])
+    oer_host_os_command_line::command_tree(&Cli::command(), &[String::from("stand")])
 }
 
-fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
+fn run(parent: oer_host_os_process::Parent) -> Result<ExitCode> {
     use clap::{CommandFactory as _, Parser as _};
     let cli = Cli::try_parse_from(std::env::args_os().skip(1))?;
     if matches!(cli.command, Some(StandCommand::CommandTree)) {
-        println!("{}", oer_os_command_line::json(&command_tree())?);
+        println!("{}", oer_host_os_command_line::json(&command_tree())?);
         return Ok(ExitCode::SUCCESS);
     }
     let ctx = cli.checkout.checkout("cargo stand")?;
-    let _signals = oer_os_process::install_signal_handlers()?;
+    let _signals = oer_host_os_process::install_signal_handlers()?;
     let options = cli.options;
     match cli.command {
         None => {
@@ -242,7 +246,7 @@ fn usage_status(error: &clap::Error, args: &[std::ffi::OsString]) -> u8 {
 
 /// `cargo stand`'s client commands, from the process's arguments: what
 /// the entry (`oer-lab-stand`) runs for every command but `serve`.
-pub fn stand(parent: oer_os_process::Parent) -> ExitCode {
+pub fn stand(parent: oer_host_os_process::Parent) -> ExitCode {
     match run(parent) {
         Ok(status) => status,
         Err(error) => {
@@ -256,7 +260,7 @@ pub fn stand(parent: oer_os_process::Parent) -> ExitCode {
                 ));
             }
             eprintln!("stand: {error}");
-            if oer_os_process::is_cancelled(&*error) {
+            if oer_host_os_process::is_cancelled(&*error) {
                 ExitCode::from(130)
             } else {
                 ExitCode::FAILURE

@@ -56,8 +56,8 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "portable/machine/mmio",
     "portable/machine/riscv",
     "soc/espressif/family/interrupt-table",
-    "os/process",
-    "os/serial",
+    "host-os/process",
+    "host-os/serial",
     "soc/espressif/esp32s31/bootstrap",
     "soc/espressif/esp32s31/drivers/psram",
     "hil/probes/",
@@ -73,10 +73,10 @@ const OUTSIDE_MIRI: &[(&str, &str)] = &[
         "its library has no test: its one block is the chip's claim",
     ),
     (
-        "os/process",
+        "host-os/process",
         "its tests start processes and join their pipes, which Miri does not run",
     ),
-    ("os/serial", "its library has no test: it opens a port"),
+    ("host-os/serial", "its library has no test: it opens a port"),
     (
         "soc/espressif/esp32s31/bootstrap",
         "it is built for the chip alone",
@@ -273,7 +273,7 @@ fn the_boundary_is_named_by_package_or_domain() {
     for package in [
         "soc/espressif/esp32s31/hal",
         "soc/espressif/family/platform/runtime",
-        "os/serial",
+        "host-os/serial",
         "hil/probes/esp32s31-port",
     ] {
         assert!(below_the_boundary(package), "{package}");
@@ -284,7 +284,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "portable/records/trace",
         "portable/memory/hot",
         "portable/interrupt-table",
-        "os/files",
+        "host-os/files",
         "board/host-link",
         "examples/example",
         "hil/images/aes",

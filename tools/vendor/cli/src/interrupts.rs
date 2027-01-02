@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use oer_build_pins_artifacts::Manifest;
 use oer_build_registers_model::Chip;
-use oer_os_files::Host;
+use oer_host_os_files::Host;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

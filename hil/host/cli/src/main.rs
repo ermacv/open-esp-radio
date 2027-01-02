@@ -14,7 +14,7 @@
 
 use std::process::ExitCode;
 
-use oer_os_process::{Parent, Program};
+use oer_host_os_process::{Parent, Program};
 
 use clap::{Parser, Subcommand};
 
@@ -41,8 +41,8 @@ enum Command {
     },
 }
 
-fn main() -> oer_os_process::stub::Role<ExitCode> {
-    oer_os_process::route(hil)
+fn main() -> oer_host_os_process::stub::Role<ExitCode> {
+    oer_host_os_process::route(hil)
 }
 
 fn hil(parent: Parent) -> ExitCode {
@@ -56,7 +56,7 @@ fn hil(parent: Parent) -> ExitCode {
 }
 
 fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
-    let _signals = oer_os_process::install_signal_handlers()?;
+    let _signals = oer_host_os_process::install_signal_handlers()?;
     let root = oer_build_repository_checkout::Checkout::discover("cargo hil")?.root;
     let found = scenarios::discover(&scenarios::metadata(parent, &root)?)?;
     match cli.command {
@@ -96,7 +96,7 @@ fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
                 if worst.is_none_or(|(worst, _)| ill > worst) {
                     worst = Some((ill, ran.code));
                 }
-                if oer_os_process::cancellation_requested() {
+                if oer_host_os_process::cancellation_requested() {
                     break;
                 }
             }
@@ -146,7 +146,7 @@ impl Scenarios<'_> {
         }
         let mut asks = self.cargo("run");
         asks.args(["--quiet", "--"]).args(arguments).arg("--plan");
-        let said = oer_os_process::output(self.parent, &mut asks, PLAN_WAIT)?;
+        let said = oer_host_os_process::output(self.parent, &mut asks, PLAN_WAIT)?;
         if !said.status.success() {
             let why = String::from_utf8_lossy(&said.stderr);
             return Err(why.trim().trim_start_matches("error: ").to_owned().into());

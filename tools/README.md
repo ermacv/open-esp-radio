@@ -1,7 +1,7 @@
 # Tools
 
 What knows several roots at once, by domain. The computer's roots before it
-know one thing each: [`os/`](../os/README.md) this computer's system,
+know one thing each: [`host-os/`](../host-os/README.md) this computer's system,
 [`analysis/`](../analysis/blobray-README.md) binaries,
 [`build/`](../build/README.md) how an image is made,
 [`board/`](../board/README.md) one plugged board,

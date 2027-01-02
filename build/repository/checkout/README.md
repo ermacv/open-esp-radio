@@ -2,13 +2,13 @@
 
 `oer-build-repository-checkout` holds what a tool knows about the checkout
 of this repository it acts on. It starts every process through
-`oer-os-process`.
+`oer-host-os-process`.
 
 - `git`: every repository tool runs Git as `git -C <directory> …` through
   `git::output`, `git::text`, `git::lines`, `git::run` or, for extra
   arguments or environment, `git::command`; a failure carries Git's error
   output. Each of these but `git::command` takes the `Parent` proof
-  (`oer_os_process::Parent`) that it starts. `git::Worktree` checks
+  (`oer_host_os_process::Parent`) that it starts. `git::Worktree` checks
   another revision out beside a checkout and holds the proof, as its
   methods run Git.
 - `Checkout` and `built_root`: the checkout a tool acts on. A tool is built

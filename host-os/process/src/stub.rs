@@ -54,7 +54,7 @@ use std::{
 };
 
 /// The hidden argument that makes a routing `main` the stub.
-pub const ARGUMENT: &str = "--oer-os-process-stub";
+pub const ARGUMENT: &str = "--oer-host-os-process-stub";
 
 /// Who is a spawned child's parent: the proof a spawn takes. A binary that
 /// routes the stub first in `main` ([`route`]) gets one whose children are

@@ -13,7 +13,7 @@
 use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser, Subcommand};
-use oer_os_process::{Parent, Program};
+use oer_host_os_process::{Parent, Program};
 use oer_tools_lint::{chip_passes, passes, workspace};
 
 #[derive(Parser)]
@@ -60,8 +60,8 @@ enum Command {
     Packages,
 }
 
-fn main() -> oer_os_process::stub::Role<ExitCode> {
-    oer_os_process::route(tool)
+fn main() -> oer_host_os_process::stub::Role<ExitCode> {
+    oer_host_os_process::route(tool)
 }
 
 /// Cargo with the command's own flags after its subcommand's arguments.
@@ -88,7 +88,7 @@ fn chip(
     parent: Parent,
     workspace: &oer_tools_lint::Workspace,
     cli: &Cli,
-) -> oer_os_process::Result<bool> {
+) -> oer_host_os_process::Result<bool> {
     let mut clean = true;
     for pass in chip_passes(workspace, &cli.packages, &cli.features, &cli.more)? {
         if let Err(error) = chip_pass(parent, pass, cli) {
@@ -100,7 +100,7 @@ fn chip(
 }
 
 /// One pass for the chip.
-fn chip_pass(parent: Parent, mut pass: Vec<String>, cli: &Cli) -> oer_os_process::Result<()> {
+fn chip_pass(parent: Parent, mut pass: Vec<String>, cli: &Cli) -> oer_host_os_process::Result<()> {
     let mut own = Vec::new();
     if cli.no_default_features {
         own.push(String::from("--no-default-features"));
@@ -124,11 +124,11 @@ fn chip_pass(parent: Parent, mut pass: Vec<String>, cli: &Cli) -> oer_os_process
             .collect();
         command.env("RUSTFLAGS", flags.join(" "));
     }
-    oer_os_process::run(parent, &mut command)
+    oer_host_os_process::run(parent, &mut command)
 }
 
-fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
-    let metadata = oer_os_process::capture(
+fn run(parent: Parent, cli: &Cli) -> oer_host_os_process::Result<ExitCode> {
+    let metadata = oer_host_os_process::capture(
         parent,
         &mut cargo(
             parent,
@@ -156,7 +156,7 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
     let passes = passes(&workspace, &cli.packages)?;
     let mut clean = true;
     eprintln!("lint: the rules of all code and of all tests");
-    if let Err(error) = oer_os_process::run(parent, &mut cargo(parent, &passes.common, cli)) {
+    if let Err(error) = oer_host_os_process::run(parent, &mut cargo(parent, &passes.common, cli)) {
         eprintln!("lint: {error}");
         clean = false;
     }
@@ -166,7 +166,7 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
     ] {
         let Some(pass) = pass else { continue };
         eprintln!("lint: {what}");
-        if let Err(error) = oer_os_process::run(parent, &mut cargo(parent, &pass, cli)) {
+        if let Err(error) = oer_host_os_process::run(parent, &mut cargo(parent, &pass, cli)) {
             eprintln!("lint: {error}");
             clean = false;
         }
@@ -179,9 +179,9 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
 }
 
 fn tool(parent: Parent) -> ExitCode {
-    if oer_os_command_line::requested() {
-        let tree = oer_os_command_line::command_tree(&Cli::command(), &[String::from("lint")]);
-        return match oer_os_command_line::json(&tree) {
+    if oer_host_os_command_line::requested() {
+        let tree = oer_host_os_command_line::command_tree(&Cli::command(), &[String::from("lint")]);
+        return match oer_host_os_command_line::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS

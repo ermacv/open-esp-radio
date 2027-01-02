@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 use oer_board_device::image::{Receipt, Store, Transport};
 use oer_board_identity::DeviceId;
@@ -51,7 +51,7 @@ const PORT_ACCESS: Duration = Duration::from_secs(3);
 /// programs (`uhubctl`, OpenOCD) start under `parent`.
 #[derive(Clone, Debug)]
 pub struct Board {
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     /// Where the board's last port and its hub's sysfs are looked for. A
     /// port that returns is waited for on the host's serial ports, and
     /// OpenOCD is located in the host's ESP-IDF tools.
@@ -88,7 +88,7 @@ impl Board {
     /// is not known, which each operation that asks for its power answers.
     /// No chip profile is read; [`Self::profiled`] reads it.
     pub fn new(
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         fs: Arc<dyn FileSystem>,
         stand: &Stand,
         board: &oer_lab_model::Board,
@@ -99,7 +99,7 @@ impl Board {
     }
 
     fn with_power(
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         fs: Arc<dyn FileSystem>,
         board: &oer_lab_model::Board,
         port: PathBuf,
@@ -118,7 +118,7 @@ impl Board {
     /// The attached board of `stand` that `query` names (an id, a chip with
     /// one board, or a MAC), at its `/dev/serial/by-id` port.
     pub fn attached(
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         stand: &Stand,
         query: &str,
     ) -> crate::stand::Result<Self> {
@@ -126,18 +126,27 @@ impl Board {
         let mac = board.device_id()?;
         let port = oer_board_device::discovery::port_of(&mac)?
             .ok_or_else(|| format!("the board {mac} is not attached"))?;
-        Self::new(parent, Arc::new(oer_os_files::Host), stand, board, port)
+        Self::new(
+            parent,
+            Arc::new(oer_host_os_files::Host),
+            stand,
+            board,
+            port,
+        )
     }
 
     /// The board with its chip's profile from the repository at `root`;
     /// refused for a chip without one, naming what still works.
     pub fn profiled(self, root: &Path) -> crate::stand::Result<ProfiledBoard> {
-        let profile =
-            oer_build_chip_profile::Profile::load(&oer_os_files::Host, root, &self.reference.chip);
-        let mut inputs = oer_os_files::inputs::Inputs::default();
+        let profile = oer_build_chip_profile::Profile::load(
+            &oer_host_os_files::Host,
+            root,
+            &self.reference.chip,
+        );
+        let mut inputs = oer_host_os_files::inputs::Inputs::default();
         let stage = oer_build_chip_boot_chain::second_stage::read(
             &mut oer_build_chip_profile::Tree {
-                fs: &oer_os_files::Host,
+                fs: &oer_host_os_files::Host,
                 root,
                 inputs: &mut inputs,
             },
@@ -579,7 +588,7 @@ impl ProfiledBoard {
                         Ok(word) => return Ok(field.cause(word)),
                         Err(error) => last = Some(error),
                     }
-                    oer_os_process::sleep(RESET_CAUSE_RETRY)?;
+                    oer_host_os_process::sleep(RESET_CAUSE_RETRY)?;
                 }
                 Err(last.unwrap_or_else(|| "no attempt was made".into()))
             })

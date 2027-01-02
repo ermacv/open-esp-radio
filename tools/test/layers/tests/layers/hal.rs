@@ -2,7 +2,7 @@
 
 use crate::source::{count_differences, marker_counts};
 use crate::tree::{TREE, crate_roots, packages, read_to_string, root, tree};
-use oer_os_files::{FileSystem, Host, Memory};
+use oer_host_os_files::{FileSystem, Host, Memory};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

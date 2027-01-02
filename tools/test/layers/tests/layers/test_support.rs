@@ -337,7 +337,7 @@ fn enables_feature_where(
 ///
 /// - a right of the radio's life is made only by the port contract's key,
 ///   which only an installation's mint hands out; the door is `forge`;
-/// - a parent of a child process is only what `oer-os-process`'s
+/// - a parent of a child process is only what `oer-host-os-process`'s
 ///   `route` hands a tool's `main`; the door is `Parent::test_owner`, and
 ///   `declared_dependencies.rs` finds no name of it outside test code.
 ///
@@ -352,7 +352,7 @@ fn a_right_is_forged_only_by_tests() {
             "oer-protocols-ieee80211-contracts-lower-mac",
             "test-support",
         ),
-        ("oer-os-process", "test-support"),
+        ("oer-host-os-process", "test-support"),
     ];
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use oer_build_chip_render::hart_geometry;
 use oer_build_registers_model::synthetic;
 use oer_build_registers_shape::unit::Unit;
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 /// An edit `(path, from, to)` of the synthetic chip.
 type Edit = (&'static str, String, String);

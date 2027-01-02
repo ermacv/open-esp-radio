@@ -3,7 +3,7 @@
 
 use std::{ffi::OsStr, path::Path};
 
-use oer_os_process::{Parent, Program, Result};
+use oer_host_os_process::{Parent, Program, Result};
 
 /// `git -C directory`, for a caller that adds its arguments, environment or
 /// standard input itself and runs it through this crate.
@@ -22,7 +22,7 @@ where
 {
     let mut command = command(directory);
     command.args(arguments);
-    oer_os_process::capture(parent, &mut command)
+    oer_host_os_process::capture(parent, &mut command)
         .map(|output| output.stdout)
         .map_err(|error| format!("in {}: {error}", directory.display()).into())
 }
@@ -60,7 +60,7 @@ where
 {
     let mut command = command(directory);
     command.args(arguments);
-    oer_os_process::run(parent, &mut command)
+    oer_host_os_process::run(parent, &mut command)
 }
 
 /// The commit `revision` names in the repository at `directory`.
@@ -126,7 +126,7 @@ impl Worktree {
             add.args(["worktree", "add", "--detach", "--force"])
                 .arg(&self.path)
                 .arg(revision);
-            oer_os_process::run(self.parent, &mut add)
+            oer_host_os_process::run(self.parent, &mut add)
         }
     }
 
@@ -140,6 +140,6 @@ impl Worktree {
         remove
             .args(["worktree", "remove", "--force"])
             .arg(&self.path);
-        oer_os_process::run(self.parent, &mut remove)
+        oer_host_os_process::run(self.parent, &mut remove)
     }
 }

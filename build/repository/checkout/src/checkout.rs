@@ -10,8 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Host, Kind};
-use oer_os_process::{Program, Result};
+use oer_host_os_files::{FileSystem, Host, Kind};
+use oer_host_os_process::{Program, Result};
 
 /// This package's directory, relative to the repository root: the marker of
 /// a checkout of this repository.
@@ -125,8 +125,8 @@ mod tests {
 
     /// A checkout in memory at `/work/checkout`: its manifest and this
     /// package's.
-    fn tree() -> oer_os_files::Memory {
-        let fs = oer_os_files::Memory::new();
+    fn tree() -> oer_host_os_files::Memory {
+        let fs = oer_host_os_files::Memory::new();
         let root = Path::new("/work/checkout");
         fs.put(&root.join("Cargo.toml"), b"").unwrap();
         fs.put(&root.join(PACKAGE).join("Cargo.toml"), b"").unwrap();

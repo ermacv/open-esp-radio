@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{TokenStream, TokenTree};
 
 // Only these crates/files may own assembly outside the instruction API.

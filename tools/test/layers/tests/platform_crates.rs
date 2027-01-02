@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 
 /// Only build outputs and Git internals are skipped.
 const SKIPPED: [&str; 2] = ["target", ".git"];
@@ -91,7 +91,7 @@ fn scan(fs: &dyn FileSystem, root: &Path) -> BTreeMap<String, usize> {
             let text = String::from_utf8(fs.read(&path).ok()?).ok()?;
             let below = path.strip_prefix(root).expect("file is below root");
             let host = [
-                "os", "tools", "build", "analysis", "board", "lab", "hil/host",
+                "host-os", "tools", "build", "analysis", "board", "lab", "hil/host",
             ]
             .iter()
             .any(|root| below.starts_with(root));

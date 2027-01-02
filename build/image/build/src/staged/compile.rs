@@ -5,10 +5,10 @@ use super::{CompileInput, Compiled};
 use crate::encode::stage_two::pack_runtime;
 use crate::{Result, strict};
 use oer_build_image_bundle::{ImageBundle, files};
-use oer_os_files::Host;
+use oer_host_os_files::Host;
 
 pub(crate) fn cargo(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     input: &CompileInput<'_>,
     bundle: &mut ImageBundle,
 ) -> Result<Compiled> {
@@ -203,7 +203,7 @@ pub(crate) fn cargo(
                 parent,
                 &crate::CheckInput {
                     // The compile's outputs are cargo's, on the host.
-                    fs: &oer_os_files::Host,
+                    fs: &oer_host_os_files::Host,
                     root,
                     profile,
                     policy,

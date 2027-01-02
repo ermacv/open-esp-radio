@@ -30,10 +30,10 @@ use std::{
     time::SystemTime,
 };
 
+pub use oer_host_os_files::jsonl::{Kept, Repair};
+use oer_host_os_files::{FileSystem, jsonl::Durability};
+use oer_host_os_process::lock::{FileLock, Mode, Moved, Released};
 use oer_lab_records::journal::{BoardEvent, BoardEventKind, ImageIdentity};
-pub use oer_os_files::jsonl::{Kept, Repair};
-use oer_os_files::{FileSystem, jsonl::Durability};
-use oer_os_process::lock::{FileLock, Mode, Moved, Released};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -146,14 +146,14 @@ impl Journal {
     /// Every readable event, for history views (`cargo stand board`, the
     /// lease report): lines another version cannot parse are skipped.
     pub fn events(&self) -> Result<Vec<BoardEvent>> {
-        oer_os_files::jsonl::read_lossy(&*self.fs, &self.path)
+        oer_host_os_files::jsonl::read_lossy(&*self.fs, &self.path)
     }
 
     /// The newest journaled flash of the board with `mac`, read strictly: an
     /// unreadable committed line is an error, not an older flash; a torn
     /// tail is no record (the module's note).
     pub fn latest_flash(&self, mac: &str) -> Result<Option<BoardEvent>> {
-        let events = oer_os_files::jsonl::read_strict::<BoardEvent>(&*self.fs, &self.path)?;
+        let events = oer_host_os_files::jsonl::read_strict::<BoardEvent>(&*self.fs, &self.path)?;
         Ok(events.into_iter().rev().find(|event| {
             event.device.as_deref() == Some(mac)
                 && matches!(event.kind, BoardEventKind::Flashed { .. })
@@ -197,7 +197,7 @@ impl Journal {
     ) -> Result<Appended> {
         let now = SystemTime::now();
         let event = BoardEvent {
-            unix: oer_os_files::unix_seconds_at(now)?,
+            unix: oer_host_os_files::unix_seconds_at(now)?,
             owner,
             checkout: std::env::current_dir()
                 .ok()
@@ -206,7 +206,7 @@ impl Journal {
             kind,
         };
         if let Some(parent) = self.path.parent() {
-            oer_os_files::create_directories(&*self.fs, parent, Durability::Synced)?;
+            oer_host_os_files::create_directories(&*self.fs, parent, Durability::Synced)?;
         }
         let lock = FileLock::acquire(
             &self.path.with_extension("lock"),
@@ -226,8 +226,13 @@ impl Journal {
     /// failure is this call's, and the trim's answer travels beside its cut.
     /// The caller holds the journal's lock.
     fn write(&self, event: &BoardEvent, now: SystemTime) -> Result<(Repair, Trim)> {
-        let appended =
-            oer_os_files::jsonl::append(&*self.fs, &self.path, event, Durability::Synced, now)?;
+        let appended = oer_host_os_files::jsonl::append(
+            &*self.fs,
+            &self.path,
+            event,
+            Durability::Synced,
+            now,
+        )?;
         Ok((appended, self.trim(now)))
     }
 
@@ -236,7 +241,7 @@ impl Journal {
     fn trim(&self, now: SystemTime) -> Trim {
         match self.fs.metadata(&self.path) {
             Ok(metadata) if metadata.len <= MAX_BYTES => Trim::NotNeeded,
-            Ok(_) => match oer_os_files::jsonl::retain_newest(
+            Ok(_) => match oer_host_os_files::jsonl::retain_newest(
                 &*self.fs,
                 &self.path,
                 RETAINED_RECORDS,
@@ -413,7 +418,7 @@ mod tests {
     #[test]
     fn a_flash_is_journaled_by_record_flash_alone() {
         const MAC: &str = "02:00:00:00:25:64";
-        let fs = Arc::new(oer_os_files::Memory::new());
+        let fs = Arc::new(oer_host_os_files::Memory::new());
         let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
         let mut image = image("wifi-injector-peer", 'a');
         image.commit = Some("c0ffee".into());
@@ -454,11 +459,11 @@ mod tests {
         assert_eq!(latest.owner, "peer");
         assert_eq!(latest.device.as_deref(), Some(MAC));
         // An unreadable line fails the strict reader, not the history view.
-        oer_os_files::jsonl::append(
+        oer_host_os_files::jsonl::append(
             &*fs,
             &journal.path,
             &serde_json::json!({"broken": true}),
-            oer_os_files::jsonl::Durability::Cached,
+            oer_host_os_files::jsonl::Durability::Cached,
             at(),
         )
         .unwrap();
@@ -469,7 +474,7 @@ mod tests {
     #[test]
     fn a_journal_with_a_torn_tail_is_read_at_the_start_and_written_again_without_loss() {
         const MAC: &str = "02:00:00:00:25:64";
-        let fs = Arc::new(oer_os_files::Memory::new());
+        let fs = Arc::new(oer_host_os_files::Memory::new());
         let journal = crate::Arbiter::at(fs.clone(), "/arbiter")
             .unwrap()
             .journal();
@@ -514,9 +519,9 @@ mod tests {
     }
 
     /// A journal at `path` of `fs` filled with `event` past its size.
-    fn filled(fs: &oer_os_files::Memory, path: &Path, event: &BoardEvent) {
+    fn filled(fs: &oer_host_os_files::Memory, path: &Path, event: &BoardEvent) {
         while fs.metadata(path).map_or(0, |metadata| metadata.len) <= MAX_BYTES {
-            oer_os_files::jsonl::append(fs, path, event, Durability::Cached, at()).unwrap();
+            oer_host_os_files::jsonl::append(fs, path, event, Durability::Cached, at()).unwrap();
         }
     }
 
@@ -531,7 +536,7 @@ mod tests {
         // own record.
         let records = (size - line.len()) / line.len();
         for extra in [0, 1] {
-            let fs = Arc::new(oer_os_files::Memory::new());
+            let fs = Arc::new(oer_host_os_files::Memory::new());
             let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
             let mut text = line.repeat(records);
             text.resize(size - line.len() + extra, b'\n');
@@ -556,7 +561,7 @@ mod tests {
     #[test]
     fn a_journal_past_its_size_keeps_its_newest_records() {
         const MAC: &str = "02:00:00:00:25:64";
-        let fs = Arc::new(oer_os_files::Memory::new());
+        let fs = Arc::new(oer_host_os_files::Memory::new());
         let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
         let event = event("a", MAC, flash(&image("first", 'a')).unwrap());
         filled(&fs, journal.path(), &event);
@@ -570,9 +575,9 @@ mod tests {
     #[test]
     fn an_appended_flash_stands_when_the_trim_after_it_fails() {
         const MAC: &str = "02:00:00:00:25:64";
-        use oer_os_files::{Errno, Fault, Operation};
+        use oer_host_os_files::{Errno, Fault, Operation};
         for operation in [Operation::Metadata, Operation::Rename] {
-            let fs = Arc::new(oer_os_files::Memory::new());
+            let fs = Arc::new(oer_host_os_files::Memory::new());
             let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
             filled(
                 &fs,
@@ -613,7 +618,7 @@ mod tests {
     #[test]
     fn a_line_of_another_shape_survives_the_trim_and_the_strict_read_still_refuses_it() {
         const MAC: &str = "02:00:00:00:25:64";
-        let fs = Arc::new(oer_os_files::Memory::new());
+        let fs = Arc::new(oer_host_os_files::Memory::new());
         let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
         let older = event("a", MAC, flash(&image("first", 'a')).unwrap());
         filled(&fs, journal.path(), &older);

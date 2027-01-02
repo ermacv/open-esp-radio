@@ -4,8 +4,8 @@ use crate::Result;
 use oer_build_image_checks::linker::strict::{
     PARTS, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
 };
-use oer_os_files::{FileSystem, Kind};
-use oer_os_process::Program;
+use oer_host_os_files::{FileSystem, Kind};
+use oer_host_os_process::Program;
 use std::path::{Path, PathBuf};
 
 /// Write the image linker's analysis specification of `spec` into `output`
@@ -191,7 +191,7 @@ pub(crate) fn parts_of(placement: &Placement) -> [String; 2] {
 mod tests {
     use super::*;
     use oer_build_image_checks::linker::strict::Fingerprint;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn configuring_interrupt_analysis_does_not_erase_linker_results() {
@@ -257,7 +257,7 @@ mod tests {
         for path in [&elf, &linker, &specification] {
             fs.put(path, b"unchanged").unwrap();
         }
-        let digest = oer_os_files::sha256_bytes(b"unchanged");
+        let digest = oer_host_os_files::sha256_bytes(b"unchanged");
         let placed = Placement {
             isr_stacks: Vec::new(),
             stacks: Vec::new(),

@@ -8,11 +8,11 @@
 
 use std::{os::unix::net::UnixListener, path::PathBuf, sync::Arc, time::SystemTime};
 
-use oer_lab_arbiter::Arbiter;
-use oer_os_process::{
+use oer_host_os_process::{
     lock::{FileLock, Mode, Moved},
     socket_activation::activated,
 };
+use oer_lab_arbiter::Arbiter;
 
 use crate::{service::Service, stand::StandDrivers};
 
@@ -50,7 +50,7 @@ fn clock() -> SystemTime {
 /// `time`, which the service's records can name, or the line it prints before
 /// the process ends.
 fn time_or_cause(time: SystemTime) -> std::result::Result<SystemTime, String> {
-    oer_os_files::unix_millis_at(time)
+    oer_host_os_files::unix_millis_at(time)
         .map(|_| time)
         .map_err(|error| format!("lab-service: {error}"))
 }
@@ -61,10 +61,10 @@ fn time_or_cause(time: SystemTime) -> std::result::Result<SystemTime, String> {
 /// over, or its own. It ends with
 /// the process: on a stop, or when a client of another run or protocol
 /// found it holding nothing ([`Service::retired`]), for that run to start.
-pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Result<()> {
+pub fn serve(parent: oer_host_os_process::Parent, root: PathBuf, run: String) -> Result<()> {
     let handed = activated()?.map(UnixListener::from);
-    let _signals = oer_os_process::install_signal_handlers()?;
-    let arbiter = Arbiter::open(Arc::new(oer_os_files::Host))?;
+    let _signals = oer_host_os_process::install_signal_handlers()?;
+    let arbiter = Arbiter::open(Arc::new(oer_host_os_files::Host))?;
     let instance = FileLock::try_acquire(
         &arbiter.directory().join("service.lock"),
         Mode::Exclusive,
@@ -102,7 +102,7 @@ pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Resu
     let resources = crate::service::Drivers::resources(&*drivers)?;
     // A service whose wall clock names no time does not start: the cause
     // leaves through `main` as every other start failure does.
-    oer_os_files::unix_millis()?;
+    oer_host_os_files::unix_millis()?;
     // Records name the wall time; a lease and a recovery's deadline are
     // measured in the host's monotonic time.
     let service = Service::open(
@@ -111,7 +111,7 @@ pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Resu
         resources,
         (drivers, Arc::new(oer_board_device::hold::Files::open()?)),
         Box::new(clock),
-        Arc::new(oer_os_clock::HostClock::new()),
+        Arc::new(oer_host_os_clock::HostClock::new()),
         crate::service::AfterConfirmation::Returns,
     )?;
     eprintln!("lab-service: run {run} serving {}", socket.display());
@@ -122,7 +122,7 @@ pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Resu
     let watched = service.clone();
     std::thread::spawn(move || {
         loop {
-            if oer_os_process::cancellation_requested() {
+            if oer_host_os_process::cancellation_requested() {
                 eprintln!("lab-service: stopping");
                 break;
             }

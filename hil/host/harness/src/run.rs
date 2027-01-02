@@ -8,7 +8,7 @@ use std::{
 
 use oer_board_host_link::{Boot, BootStats, Counters, Health, Link, LinkError};
 use oer_build_image_build::images::WhenBroken;
-use oer_os_clock::span;
+use oer_host_os_clock::span;
 use oer_protocols_hil_protocol::{End, GetBootStatus, GetCrashStack};
 use oer_protocols_host_link_wire::base::GetLinkHealth;
 
@@ -553,7 +553,7 @@ fn run_cases(
             }
         }
         let took = whole(clock.now().saturating_duration_since(began_at));
-        let cancelled = oer_os_process::cancellation_requested();
+        let cancelled = oer_host_os_process::cancellation_requested();
         let verdict = match verdict.in_time(took, case.within) {
             Verdict::NotJudged(cause, reason) if cancelled && cause != Cause::Time => {
                 Verdict::NotJudged(Cause::Cancelled, reason)

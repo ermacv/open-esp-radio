@@ -1,6 +1,6 @@
 # Host wait clock
 
-`oer-os-clock` owns the time a host tool's waits are bounded by, as a
+`oer-host-os-clock` owns the time a host tool's waits are bounded by, as a
 value the caller passes (`WaitClock`): `HostClock`, the host's monotonic
 time, in production, and `VirtualTime` (feature `test-support`) in a test.
 A wait blocks on its owner's own notification; the clock answers how long
@@ -30,5 +30,5 @@ back as `Unread`.
 | `oer-tools-fw` | `HostClock` for the link of `cargo fw`'s HIL check |
 
 ```console
-cargo test -p oer-os-clock
+cargo test -p oer-host-os-clock
 ```
