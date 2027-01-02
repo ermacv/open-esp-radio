@@ -123,6 +123,12 @@ table, run through the public calls.
   - A Message 3 names the key in use. A client that was told the last one is told the next once its port is open. While the
     engine changes the key no Message 3 goes, for it says a packet number of the key that it names.
   - Nobody's answer in the open counts, and what a client asks for (the Request bit) is passed over (12.7.7.1, NOTE 2).
+- **A farewell waits for a client that sleeps** in the engine, for its Listen Interval and a frame's own time. If the first of
+  two waited in vain the second is not said. A message of the group's key may wait before them, so the place of a client that
+  is never heard again is free within twice that time, some 7 s with a sleep of 3 s. Until its farewell goes the client's
+  data is taken. Those who are told of a key and those who are told of their end wait in two blocks together. Nobody tells
+  who leaves the group's next key, and its change does not wait for the farewell. **A stop waits for nobody**: the engine is told
+  first that the network closes (`BssCommand::Closes`), and every frame goes at once (`DEPARTURE:` at `AccessPoint::stop`).
 - A client that leaves is told over its link, which ends behind the last frame; one that has none
   is told at its address.
 - One reply to an address without a place is out at a time; what comes meanwhile is dropped, and

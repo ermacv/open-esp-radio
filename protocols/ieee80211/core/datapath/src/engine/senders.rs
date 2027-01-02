@@ -25,7 +25,8 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use super::keys::PeerKey;
 use super::part::BothAddresses;
 use super::{
-    Carriage, Carrying, GroupKey, HeldFor, Kept, NamedBss, Readers, Retrieval, Silence, Sleep,
+    Carriage, Carrying, GroupKey, HeldFor, Kept, Letter, NamedBss, Readers, Retrieval, Silence,
+    Sleep,
 };
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
@@ -503,6 +504,9 @@ where
         // frame to an access point that its sender is not associated with the
         // bit is reserved (9.2.4.1.7), and who asks to join says that it is not.
         if header.control.more_fragments() || asks_to_join(header.control.fields()) {
+            if asks_to_join(header.control.fields()) {
+                linked.kept.asks_to_join();
+            }
             return None;
         }
         match (
@@ -513,6 +517,7 @@ where
                 linked.kept.sleep = Sleep::Asleep {
                     since: now,
                     poll: Retrieval::Nothing,
+                    letter: Letter::Nothing,
                 };
                 None
             }
@@ -521,7 +526,11 @@ where
                 linked.goes_from(now);
                 Some(Hears::Goes)
             }
-            (true, Sleep::Asleep { .. }) | (false, Sleep::Awake) => None,
+            (true, Sleep::Asleep { .. }) => {
+                linked.kept.sleeps_on();
+                None
+            }
+            (false, Sleep::Awake) => None,
         }
     }
 }

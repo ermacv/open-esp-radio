@@ -280,8 +280,8 @@ impl Protection {
         Passage::ComesBack(ComebackTime::covering(left))
     }
 
-    /// The SA Query frame that is owed to the client, as far as it is `ready`. A Response does not
-    /// wait for a client that sleeps: it asked just now.
+    /// The SA Query frame that is owed to the client, as far as it is `ready`. A Response has no
+    /// time more for a client that sleeps: it asked just now.
     pub const fn owes(&mut self, ready: Ready) -> Option<OwedSaQuery<'_>> {
         if let Owing::Owed(transaction) = self.response
             && ready.frame()

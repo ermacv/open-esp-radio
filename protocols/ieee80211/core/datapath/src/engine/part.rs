@@ -23,8 +23,8 @@ use super::station::{FrameEnd, StationLane, StopPlace, Unsent, Watched};
 use super::{
     Agreements, AgreementsRoom, BackoffSource, Beaten, BufferedTraffic, Carriage, Carrying,
     DataEvent, DataPlane, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
-    Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, LinkProtection,
-    NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
+    Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, Letter,
+    LinkProtection, NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
     Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
     withdraw_queue,
@@ -120,6 +120,16 @@ pub struct Part<
     pub(super) given: I::Given,
     /// What its controller has it tell its first peer, a station's one, of its sleep.
     pub(super) says: Says,
+    /// Whether a controller's frame is kept for a client that sleeps.
+    pub(super) keeps: Keeps,
+}
+
+/// Whether a controller's frame is kept for a client that sleeps (IEEE Std 802.11-2024, 11.2.3.6).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Keeps {
+    ForSleepers,
+    /// The network closes ([`BssCommand::Closes`](super::BssCommand::Closes)).
+    Nothing,
 }
 
 /// The places of a [`Part`]'s tables.
@@ -261,6 +271,7 @@ impl<
                 written: Line::EMPTY,
                 given: I::Given::EMPTY,
                 says: Says::Nothing,
+                keeps: Keeps::ForSleepers,
             },
         )
     }
@@ -1596,7 +1607,7 @@ where
     }
 
     fn given(&self, into: &mut QueueSet<1>) {
-        self.0.given_waits(into);
+        self.0.given_queues(into);
     }
 
     fn keep(&mut self, _peer: Peer<1>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
@@ -1794,7 +1805,7 @@ where
     }
 
     fn given(&self, into: &mut QueueSet<PEERS>) {
-        self.0.given_waits(into);
+        self.0.given_queues(into);
     }
 
     fn may_leave(&self, leaves: &Leaves) -> Result<(), Stays> {
@@ -2061,8 +2072,8 @@ where
     }
 
     fn given(&self, into: &mut QueueSet<PEERS>) {
-        self.0.given_waits(into);
-        self.1.given_waits(into);
+        self.0.given_queues(into);
+        self.1.given_queues(into);
     }
 
     fn keep(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
@@ -2851,6 +2862,58 @@ impl<
             .is_some_and(|linked| goes(&linked.kept))
     }
 
+    /// Whether what its controller gives for `peer` is kept: its data goes, it sleeps, and the network does not close.
+    fn keeps_for(&self, peer: PeerOf<I, COUNT>) -> bool {
+        self.keeps == Keeps::ForSleepers && self.sleeps(peer)
+    }
+
+    /// Whether a management frame of the controller's for `peer` waits now: until the client wakes, polls or comes back.
+    pub(super) fn waits_for(&self, peer: PeerOf<I, COUNT>) -> bool {
+        self.keeps_for(peer)
+            && matches!(
+                self.sleep(peer),
+                Sleep::Asleep { poll, letter, .. }
+                    if poll != Retrieval::Owed && letter != Letter::Goes
+            )
+    }
+
+    /// Whether one waits for `peer`, as [`Self::is_kept`] said.
+    pub(super) fn given_waits(&self, peer: PeerOf<I, COUNT>) -> bool {
+        let linked = self.plane.linked(peer);
+        linked.is_some_and(|linked| linked.kept.given_waits())
+    }
+
+    /// Whether one waits for anybody.
+    pub(super) fn keeps_any(&self) -> bool {
+        self.linked_of(self.looks())
+            .any(|(_, linked)| linked.kept.given_waits())
+    }
+
+    /// One for `peer` is kept, and the beacon says so.
+    pub(super) fn is_kept(&mut self, peer: PeerOf<I, COUNT>) {
+        if let Some(linked) = self.plane.linked_mut(peer)
+            && let Sleep::Asleep { letter, .. } = &mut linked.kept.sleep
+        {
+            *letter = Letter::Waits;
+        }
+    }
+
+    /// The one that was kept for `peer` goes, if one was, and answers the poll that there may be.
+    pub(super) fn is_given(&mut self, peer: PeerOf<I, COUNT>) {
+        if let Some(linked) = self.plane.linked_mut(peer)
+            && let Sleep::Asleep {
+                poll,
+                letter: letter @ Letter::Waits,
+                ..
+            } = &mut linked.kept.sleep
+        {
+            *letter = Letter::Nothing;
+            if *poll == Retrieval::Owed {
+                *poll = Retrieval::Nothing;
+            }
+        }
+    }
+
     /// When `peer`, a client, was last heard, while it is linked.
     pub(super) fn last_heard(&self, peer: PeerOf<I, COUNT>) -> Option<LastHeard> {
         let kept = &self.plane.linked(peer)?.kept;
@@ -3027,9 +3090,10 @@ impl<
             || self.owes_reply(peer)
     }
 
-    /// Whether one of them is owed to `peer`.
+    /// Whether one of them is owed to `peer`, or a management frame of the controller's waits for it.
     fn owes_reply(&self, peer: PeerOf<I, COUNT>) -> bool {
         self.agreements.owes_reply(peer.index())
+            || self.given_waits(peer)
             || matches!(
                 self.query(peer),
                 Query::Waits(Question::Association(_) | Question::Ends(_), _)
@@ -3236,6 +3300,10 @@ impl<
             .filter(|_| sealed);
         match goes {
             Goes::All => {}
+            // The poll brings one frame, and the controller's is the one.
+            Goes::Reply if self.given_waits(peer) && self.poll(peer) == Some(Retrieval::Owed) => {
+                return None;
+            }
             Goes::Reply => {
                 // A reply that came meanwhile answers the poll as well.
                 let empty = self.poll(peer) == Some(Retrieval::Empty);
@@ -3545,7 +3613,7 @@ impl<
     }
 
     /// The queues behind whose data a frame of the controller's waits.
-    fn given_waits<const PEERS: usize>(&self, into: &mut QueueSet<PEERS>) {
+    fn given_queues<const PEERS: usize>(&self, into: &mut QueueSet<PEERS>) {
         for lane in self.given.lines().iter().filter_map(Line::waits) {
             if let Lane::Tid(peer, tid) = lane {
                 into.insert(Self::peer_at(peer).queue(tid).id());
@@ -3563,7 +3631,7 @@ impl<
         for lane in self.given.lines().iter().filter_map(Line::waits) {
             if let Lane::Tid(peer, tid) = lane {
                 let peer = Self::peer_at(peer);
-                if self.keys.place(peer.index()).is() != KeyIs::Writing && !self.sleeps(peer) {
+                if self.keys.place(peer.index()).is() != KeyIs::Writing && !self.keeps_for(peer) {
                     into.insert(peer.queue(tid).id());
                 }
             }

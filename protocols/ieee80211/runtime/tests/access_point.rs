@@ -612,6 +612,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             protection: bss_tickets.protection,
             switch: bss_tickets.switch,
             group_key: bss_tickets.group_key,
+            closes: bss_tickets.closes,
             stop,
         };
         (
@@ -754,6 +755,26 @@ static COUNTRY: BssCountry = {
         Err(_) => panic!("the domain permits them"),
     }
 };
+
+/// How long the keys of the group last in a network that is stopped over their change.
+const KEYS_LAST: Duration = Duration::from_secs(2);
+
+/// `config` with keys of that time.
+fn short_lived(config: ApConfig<ModelCaps>) -> ApConfig<ModelCaps> {
+    let values = *config.policy.values();
+    let group_renewal = GroupRenewal {
+        every: NonZeroDuration::new(KEYS_LAST).unwrap(),
+        ..values.group_renewal
+    };
+    ApConfig {
+        policy: ApPolicy::new(ApPolicyValues {
+            group_renewal,
+            ..values
+        })
+        .unwrap(),
+        ..config
+    }
+}
 
 fn config() -> ApConfig<ModelCaps> {
     ApConfig {
@@ -931,12 +952,38 @@ fn a_response_behind_a_switch_names_the_new_channel() {
 /// network, its data goes, the network stops, and every permit is home.
 #[test]
 fn a_machine_serves_a_client_over_its_lanes() {
+    serves_and_stops(StopsOver::Listener);
+}
+
+/// What a stop finds: a client that listens, or one that sleeps and for which a frame waits in the engine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StopsOver {
+    Listener,
+    /// The farewell of a client that the application removed.
+    Farewell,
+    /// The message of the group's next key.
+    Message,
+}
+
+/// The network stops over a farewell that waits for a client that sleeps, and does not wait for it: no time goes by.
+#[test]
+fn a_stop_waits_for_no_farewell_to_a_client_that_sleeps() {
+    serves_and_stops(StopsOver::Farewell);
+}
+
+/// The same over a message of the group's key, which would hold the farewells back too.
+#[test]
+fn a_stop_waits_for_no_message_to_a_client_that_sleeps() {
+    serves_and_stops(StopsOver::Message);
+}
+
+fn serves_and_stops(over: StopsOver) {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let free = port.buffers_free().get();
         let (mut slot, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
-            config(),
+            short_lived(config()),
             permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
@@ -1013,14 +1060,39 @@ fn a_machine_serves_a_client_over_its_lanes() {
         };
         assert_eq!(hear!(eapol(4, fourth.unwrap(), &ptk)), [joined]);
 
+        // The moment of the stop: the keys' time is over where a message of theirs is to wait.
+        let mut now = NOW;
+        if over != StopsOver::Listener {
+            // A Null that says it sleeps.
+            assert_eq!(hear!(uplink([0x48, 0x11], 5, &[])), []);
+            let before = port.published().len();
+            if over == StopsOver::Farewell {
+                ap.remove(address(CLIENT)).unwrap();
+            } else {
+                now = NOW.saturating_add(KEYS_LAST);
+            }
+            let told = serve!(engine, radio, access_point, port, ap, &mut random, now);
+            assert_eq!(told, []);
+            let went = port.published()[before..].iter().flat_map(|w| &w.frames);
+            assert!(went.clone().all(|frame| frame[0] == 0x80), "it waits");
+        }
         ap.stop().unwrap();
         let left = ApNotice::Left {
             client,
             address: address(CLIENT),
-            cause: ApLeaveCause::Stopped,
+            cause: match over {
+                StopsOver::Listener | StopsOver::Message => ApLeaveCause::Stopped,
+                StopsOver::Farewell => ApLeaveCause::Removed,
+            },
         };
-        assert_eq!(run!(), [left, ApNotice::Stopped]);
-        assert_eq!(went!(2), [0xa0, 0xc0], "the client was told");
+        let told = serve!(engine, radio, access_point, port, ap, &mut random, now);
+        assert_eq!(told, [left, ApNotice::Stopped], "{over:?}");
+        let went = match over {
+            StopsOver::Listener => went!(2) == [0xa0, 0xc0],
+            StopsOver::Farewell => went!(1) == [0xc0],
+            StopsOver::Message => went!(3) == [0x08, 0xa0, 0xc0],
+        };
+        assert!(went, "{over:?}");
         assert_eq!(port.state().access_point.receive, None);
 
         let Apart {
@@ -1286,6 +1358,7 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
             start,
             switch,
             group_key: bss_tickets.group_key,
+            closes: bss_tickets.closes,
             ..bss_tickets
         };
         (tickets, clients, queries, watches)
