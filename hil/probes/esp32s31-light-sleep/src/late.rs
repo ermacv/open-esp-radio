@@ -57,6 +57,10 @@ impl Late {
             let span = RATE.at(Duration::from_millis(ms)).count();
             let at = self.clock.count().count().saturating_add(span);
             self.target.load(Count::new(at));
+            // The first load of a start may raise at once, 2 us behind it: that is the load's, and not the alarm's.
+            let settled = self.clock.count().count().saturating_add(SETTLES.count());
+            while self.clock.count().count() < settled {}
+            CAME.store(0, SeqCst);
         }
     }
 
@@ -70,6 +74,9 @@ impl Late {
         (CAME.load(SeqCst), after)
     }
 }
+
+/// Ten times as long as the load's own alarm took.
+const SETTLES: Count = RATE.at(Duration::from_micros(20));
 
 const RATE: oer_ip_espressif_systimer_access_order::Rate =
     <oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerCounter as CounterLatch>::RATE;

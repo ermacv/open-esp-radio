@@ -20,6 +20,7 @@ oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../ip/espressif/i2c-ana-
 oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
 oer-portable-memory-uncached = { path = "../../../../portable/memory/uncached" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-esp32s31-drivers-baseband-pll = { path = "../drivers/baseband-pll" }
