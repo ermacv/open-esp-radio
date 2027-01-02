@@ -15,9 +15,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::BssChannel;
 use oer_protocols_ieee80211_contracts_lower_mac::{BeforePayload, EdcaParameterSet, FrameRoom};
 use oer_protocols_ieee80211_core_datapath::engine::Watched;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
-    FrameTicket, LastHeard, NotStarted, Starts,
+    BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done,
+    EmptyBssKeyRoom, EmptyRooms, FrameTicket, LastHeard, NotStarted, Starts, TicketOf, bss_kind,
 };
+use oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage;
 use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyFrame, Pmk, Ptk, PtkContext,
     frames::OwnedAssociationSecurityIes,
@@ -47,7 +48,7 @@ use oer_protocols_radio_regulatory::TEST_DOMAIN;
 use super::run::Run;
 use super::*;
 use crate::client::Exchanging;
-use crate::policy::ApPolicyValues;
+use crate::policy::{ApPolicyValues, GroupRenewal};
 use crate::profile::ApClientLimit;
 use crate::profile::ApSecurity;
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
@@ -62,6 +63,7 @@ mod agreements;
 mod both;
 mod golden;
 mod life;
+mod renewal;
 mod table;
 mod wpa3;
 
@@ -197,6 +199,10 @@ const POLICY: ApPolicyValues = ApPolicyValues {
     },
     stranger: NonZeroDuration::constant::<1_000_000>(),
     agreements: ClientAgreements::Nothing,
+    group_renewal: GroupRenewal {
+        behind_a_leave: NonZeroDuration::constant::<500_000>(),
+        every: NonZeroDuration::constant::<86_400_000_000>(),
+    },
 };
 
 const fn at(micros: u64) -> Instant {
@@ -215,7 +221,8 @@ impl RandomSource for Random {
         let Self::Next(next) = self else {
             return Err(RandomRefused);
         };
-        *next += 1;
+        // An ANonce of zeros is none.
+        *next = next.checked_add(1).unwrap_or(1);
         octets.fill(*next);
         Ok(())
     }
@@ -265,6 +272,8 @@ struct Bench<'p> {
     protection: Option<ApBssProtection>,
     /// The switch that it was told last.
     switch: Option<BssSwitch>,
+    /// The group's next key, which the engine was told.
+    changes: Option<(TicketOf<bss_kind::GroupKey, ()>, EmptyBssKeyRoom)>,
 }
 
 /// A frame that is on its way.
@@ -433,6 +442,7 @@ impl<'p> Bench<'p> {
             link: None,
             protection: None,
             switch: None,
+            changes: None,
             curve: CurveEngine::Runs,
         }
     }
@@ -487,7 +497,11 @@ impl<'p> Bench<'p> {
     fn steps_on<E: Engines>(&mut self, engines: &mut E) -> String {
         for _ in 0..200 {
             let now = at(self.now);
-            let Some(action) = self.ap.poll_action(now, engines) else {
+            let lent = ApLent {
+                engines: &mut *engines,
+                random: &mut self.random,
+            };
+            let Some(action) = self.ap.poll_action(now, lent) else {
                 return core::mem::take(&mut self.did).join(", ");
             };
             let word = match action {
@@ -613,11 +627,24 @@ impl<'p> Bench<'p> {
                 self.switch = Some(switch);
                 Some(word)
             }
-            BssCommand::GroupKey(_, key_id, _) => {
-                Some(format!("the group goes under {}", key_id.key_id().value()))
+            BssCommand::GroupKey(ticket, key_id, key) => {
+                let word = format!("the group goes under {}", key_id.key_id().value());
+                self.changes = Some((ticket, key.vacate().1));
+                if matches!(self.lane, Lane::Runs) {
+                    self.changed();
+                }
+                Some(word)
             }
             BssCommand::Stop(_) => Some("bss stops".to_string()),
         }
+    }
+
+    /// The engine changed the group's key.
+    fn changed(&mut self) {
+        let (ticket, room) = self.changes.take().expect("a change is on its way");
+        self.group_number = 0;
+        self.ap
+            .bss_ended(BssEnd::GroupKeyed(ticket, Done::Done, room), at(self.now));
     }
 
     /// Take a client's `command`, in words: a reading that is answered at once has none.
@@ -848,6 +875,13 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
         // Room for the CCMP header, which the engine fills.
         assert!(matches!(to, FrameTo::Client(_)), "a key is of a link");
         assert_eq!(bytes[24..32], [0; 8]);
+        if let FrameClass::Eapol(_, qos) = order.class {
+            assert_eq!(qos == PeerQos::Qos, bytes[0] == 0x88, "the class says it");
+            let key = message(bytes);
+            let key = EapolKeyFrame::parse(&key).unwrap();
+            assert_eq!(key.message(), EapolKeyMessage::GroupMessage1);
+            return format!("{whom}protected g1 #{}", key.replay_counter().get());
+        }
         let what = match (bytes[0], &bytes[32..]) {
             (0xa0, [reason, 0]) => format!("disassociation {reason}"),
             (0xc0, [reason, 0]) => format!("deauthentication {reason}"),
@@ -888,9 +922,11 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
 
 /// The EAPOL packet of a data frame the access point sent.
 fn message(bytes: &[u8]) -> Vec<u8> {
-    assert_eq!(bytes[1] & 0x43, 0x02, "an open From-DS frame");
-    // A QoS Control field lies before the LLC/SNAP of QoS Data.
-    let payload = if bytes[0] == 0x88 { 34 } else { 32 };
+    assert_eq!(bytes[1] & 0x03, 0x02, "a From-DS frame");
+    // A QoS Control field lies before the LLC/SNAP of QoS Data, and the CCMP header of a protected one.
+    let qos = if bytes[0] == 0x88 { 2 } else { 0 };
+    let ccmp = if bytes[1] & 0x40 == 0 { 0 } else { 8 };
+    let payload = 32 + qos + ccmp;
     assert_eq!(bytes[payload - 2..payload], EtherType::EAPOL.octets());
     bytes[payload..].to_vec()
 }

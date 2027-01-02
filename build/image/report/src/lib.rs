@@ -32,7 +32,6 @@ pub mod futures;
 pub mod generics;
 pub mod growth;
 pub mod harts;
-pub mod hot;
 pub mod index;
 pub mod interrupts;
 pub mod masks;
@@ -42,6 +41,7 @@ pub mod panics;
 pub mod placement;
 pub mod polls;
 pub mod sites;
+pub mod sram_reach;
 pub mod stack;
 pub mod steps;
 
@@ -193,9 +193,9 @@ pub enum Part {
     Futures { futures: futures::Futures },
     /// The runtime's generic functions, each with all its instances.
     Generics { generics: generics::Generics },
-    /// The runtime's hot code calling cold, and SRAM code nothing hot
+    /// The runtime's interrupt code outside SRAM, and SRAM code nothing there
     /// reaches.
-    HotReach { reach: hot::HotReach },
+    SramReach { reach: sram_reach::SramReach },
     /// The runtime's placement against the chip's contract.
     Placement { placement: placement::Placement },
     /// The bootstrap's cache-off placement.
@@ -267,7 +267,7 @@ pub enum Order {
     RuntimeFrames,
     InterruptReachability,
     InterruptProfiles,
-    HotReach,
+    SramReach,
     InterruptStack,
     InterruptPlacement,
     RuntimeMainStacks,
@@ -299,7 +299,7 @@ impl Order {
         Self::RuntimeFrames,
         Self::InterruptReachability,
         Self::InterruptProfiles,
-        Self::HotReach,
+        Self::SramReach,
         Self::InterruptStack,
         Self::InterruptPlacement,
         Self::RuntimeMainStacks,
@@ -375,7 +375,7 @@ impl Order {
             Self::RuntimeFrames => "runtime-frames.txt",
             Self::InterruptReachability => "interrupt-reachability.txt",
             Self::InterruptProfiles => "interrupt-stack-profile.txt",
-            Self::HotReach => "runtime-hot-reach.txt",
+            Self::SramReach => "runtime-sram-reach.txt",
             Self::InterruptStack => "interrupt-stack.txt",
             Self::InterruptPlacement => "interrupt-placement.txt",
             Self::RuntimeMainStacks => "runtime-stack.txt",
@@ -423,7 +423,7 @@ impl Part {
             Self::Copies { .. } => Order::Copies,
             Self::Futures { .. } => Order::Futures,
             Self::Generics { .. } => Order::Generics,
-            Self::HotReach { .. } => Order::HotReach,
+            Self::SramReach { .. } => Order::SramReach,
             Self::Placement { .. } => Order::Placement,
             Self::BootstrapPlacement { .. } => Order::BootstrapPlacement,
             Self::BootstrapLoader { .. } => Order::BootstrapLoader,
@@ -453,7 +453,7 @@ impl Part {
             Self::Copies { copies } => copies.render(),
             Self::Futures { futures } => futures.render(),
             Self::Generics { generics } => generics.render(),
-            Self::HotReach { reach } => reach.render(),
+            Self::SramReach { reach } => reach.render(),
             Self::Placement { placement } => placement.render(),
             Self::BootstrapPlacement { placement } => placement.render(),
             Self::BootstrapLoader { loader } => loader.render(),

@@ -30,7 +30,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub mod hot;
 pub mod isr_stacks;
 pub mod stack;
 pub mod strict;
@@ -411,13 +410,7 @@ fn link(
         .parent()
         .ok_or("image linker specification has no directory")?;
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
-    // The image's part is its choice, the same in both links; the link's
-    // part of a previous build never affects the first link.
-    crate::write_over(
-        fs,
-        directory.join(parts::IMAGE),
-        parts::image(&rows, spec.hot.map_or(0, u8::from))?.as_bytes(),
-    )?;
+    // The link's part of a previous build never affects the first link.
     let mut data = parts::LinkData {
         purpose: parts::Purpose::Analysis,
         stacks: stacks.clone(),

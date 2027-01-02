@@ -22,9 +22,9 @@ use crate::network::{
     the_router_listens,
 };
 use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
-use crate::{restart, waits};
+use crate::{group_key, restart, waits};
 
-pub const CASES: [Case; 10] = [
+pub const CASES: [Case; 11] = [
     Case {
         name: "echoed",
         within: Duration::from_secs(240),
@@ -74,6 +74,11 @@ pub const CASES: [Case; 10] = [
         name: "a-farewell",
         within: Duration::from_secs(300),
         run: a_farewell,
+    },
+    Case {
+        name: "the-group-s-key-behind-a-leave",
+        within: Duration::from_secs(300),
+        run: group_key::behind_a_leave,
     },
 ];
 
@@ -609,7 +614,7 @@ pub fn pulses(cx: &mut Cx<'_>, own: Ipv4Addr, beside: &mut impl Beside) -> Resul
 }
 
 /// The datagrams that come until none does for two seconds: the number of each, once, and when it came, in microseconds.
-fn numbered(socket: &UdpSocket) -> std::collections::BTreeMap<u32, u64> {
+pub fn numbered(socket: &UdpSocket) -> std::collections::BTreeMap<u32, u64> {
     let begun = Instant::now();
     let mut came = std::collections::BTreeMap::new();
     let mut text = [0; 2_048];

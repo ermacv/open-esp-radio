@@ -198,7 +198,30 @@ impl<const N: usize> RsnPlainKeyData<N> {
         for element in elements {
             data.push(element)?;
         }
-        data.push(
+        data.group_keys(gtk, igtk)?;
+        match transition {
+            PersonalTransition::Over => data.push(&PersonalTransition::over())?,
+            PersonalTransition::Unsaid => {}
+        }
+        data.padded()
+    }
+
+    /// A Group Message 1's key data (IEEE Std 802.11-2024, 12.7.7.2): the GTK and, for a client that protects
+    /// its management frames, the IGTK.
+    ///
+    /// # Errors
+    ///
+    /// They have no room.
+    pub fn group(gtk: &RsnGtk, igtk: Option<&RsnIgtk>) -> Result<Self, RsnFrameError> {
+        let mut data = Self {
+            bytes: heapless::Vec::new(),
+        };
+        data.group_keys(gtk, igtk)?;
+        data.padded()
+    }
+
+    fn group_keys(&mut self, gtk: &RsnGtk, igtk: Option<&RsnIgtk>) -> Result<(), RsnFrameError> {
+        self.push(
             &GtkKde {
                 info: GtkKdeInfo::new(gtk.key_id),
                 key: gtk.key().as_bytes(),
@@ -206,7 +229,7 @@ impl<const N: usize> RsnPlainKeyData<N> {
             .encode(),
         )?;
         if let Some(igtk) = igtk {
-            data.push(
+            self.push(
                 &IgtkKde {
                     key_id: igtk.key_id().field(),
                     packet_number: igtk.packet_number().to_bytes(),
@@ -215,13 +238,14 @@ impl<const N: usize> RsnPlainKeyData<N> {
                 .encode(),
             )?;
         }
-        match transition {
-            PersonalTransition::Over => data.push(&PersonalTransition::over())?,
-            PersonalTransition::Unsaid => {}
-        }
-        let padding = key_data_padding(&data.bytes);
-        data.push(padding)?;
-        Ok(data)
+        Ok(())
+    }
+
+    /// Padded as IEEE Std 802.11-2024, 12.7.2, requires.
+    fn padded(mut self) -> Result<Self, RsnFrameError> {
+        let padding = key_data_padding(&self.bytes);
+        self.push(padding)?;
+        Ok(self)
     }
 
     fn push(&mut self, octets: &[u8]) -> Result<(), RsnFrameError> {

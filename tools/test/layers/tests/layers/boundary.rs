@@ -282,7 +282,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "soc/espressif/esp32s31/drivers/radio/ieee80211",
         "soc/espressif/esp32s31/drivers/radio/phy",
         "portable/records/trace",
-        "portable/memory/hot",
+        "portable/memory/uncached",
         "portable/interrupt-table",
         "host-os/files",
         "board/host-link",

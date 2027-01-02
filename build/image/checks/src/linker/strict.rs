@@ -22,12 +22,8 @@ pub use fingerprint::Fingerprint;
 pub const SPEC_ENV: &str = "OER_IMAGE_INTERRUPTS";
 pub const SPEC_FILE: &str = "image-linker.toml";
 /// The parts of the runtime's link the image linker writes beside its
-/// specification before each link, in its order: the image's and the
-/// link's (`oer_build_chip_render::parts`).
-pub const PARTS: [&str; 2] = [
-    oer_build_chip_render::parts::IMAGE,
-    oer_build_chip_render::parts::LINK,
-];
+/// specification before each link (`oer_build_chip_render::parts`).
+pub const PARTS: [&str; 1] = [oer_build_chip_render::parts::LINK];
 pub const PLACEMENT: &str = "strict-placement.toml";
 
 /// The same chip, stack policy and pinned ROM/summaries as the image check.
@@ -44,9 +40,6 @@ pub struct Spec {
     /// Where the image says that its sections lie.
     #[serde(default)]
     pub sections: oer_build_chip_profile::image_sections::ImageSections,
-    /// The highest hot level the image takes (`hot`); absent, none.
-    #[serde(default)]
-    pub hot: Option<super::hot::Level>,
     /// The trap entries the image installs in place of the chip's
     /// (`installed-trap`).
     #[serde(default)]

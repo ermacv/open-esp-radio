@@ -53,7 +53,7 @@ Stage two's entry leaves the bootstrap's SRAM stack for its PSRAM task stack
 before it copies or clears anything in SRAM. Stage two has
 one placement: code and data in PSRAM; the task stacks in the region the chip's
 `[memory] stacks` names (the S31's: PSRAM); interrupt entries,
-per-hart interrupt stacks, hot code, critical state and DMA state in
+per-hart interrupt stacks, code that runs without the cache, critical state and DMA state in
 internal SRAM. The shared panic handler and compiler panic entry helpers
 also stay in SRAM, since an exception or interrupt may reach them with
 caches unavailable. HAL owns the register-only reset preparation for each
@@ -76,6 +76,6 @@ decimal `u32`, makes the linker shuffle the ordinary `.text.*` and
 hands it to the link in `OER_LAYOUT_SEED`; the variable set in the shell of
 either command has no effect. The same seed reproduces the same image; only the binary is
 relinked. The entry, trap and instruction-stream sections and the explicitly
-placed ISR, hot and critical sections keep their placement. Zero is rejected,
+placed ISR and critical sections keep their placement. Zero is rejected,
 because the linker would read it as a random seed that no build record could
 reproduce.

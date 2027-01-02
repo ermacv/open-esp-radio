@@ -12,8 +12,8 @@ pub(crate) struct Function {
     /// Whose it is, by the words.
     pub(crate) owner: String,
     pub(crate) octets: u64,
-    /// What its author said of its place: `hot 1`, `uncached`.
-    pub(crate) marked: Option<String>,
+    /// What its author said of its place: `uncached`.
+    pub(crate) marked: Option<&'static str>,
     pub(crate) ran: bool,
 }
 
@@ -55,7 +55,7 @@ impl Functions {
             vec![
                 format!("`{path}`"),
                 of.owner.clone(),
-                of.marked.clone().unwrap_or_default(),
+                of.marked.unwrap_or_default().to_owned(),
                 of.octets.to_string(),
             ]
         });
@@ -82,17 +82,17 @@ mod tests {
     /// A function that one copy of ran is run; of the others the marked stand first, and then the largest.
     #[test]
     fn what_no_copy_of_ran_is_told() {
-        let of = |octets, ran, marked: Option<&str>| Function {
+        let of = |octets, ran, marked: Option<&'static str>| Function {
             owner: "the engine".to_owned(),
             octets,
-            marked: marked.map(str::to_owned),
+            marked,
             ran,
         };
         let mut functions = Functions::default();
         for (path, function) in [
             ("oer_a::small", of(8, false, None)),
             ("oer_a::large", of(80, false, None)),
-            ("oer_a::hot", of(4, false, Some("hot 1"))),
+            ("oer_a::walk", of(4, false, Some("uncached"))),
             ("oer_a::both", of(16, false, None)),
             ("oer_a::both", of(24, true, None)),
         ] {
@@ -101,8 +101,7 @@ mod tests {
         let text = crate::document::markdown(&functions.blocks(2));
         assert!(text.contains("3 of 4 functions"), "{text}");
         assert!(text.contains("92 of 116 octets"), "{text}");
-        let rows =
-            "| `oer_a::hot` | the engine | hot 1 | 4 |\n| `oer_a::large` | the engine | | 80 |\n";
+        let rows = "| `oer_a::walk` | the engine | uncached | 4 |\n| `oer_a::large` | the engine | | 80 |\n";
         assert!(text.contains(rows) && !text.contains("small"), "{text}");
     }
 }

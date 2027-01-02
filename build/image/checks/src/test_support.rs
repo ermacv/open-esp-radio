@@ -176,7 +176,7 @@ impl UncachedFixture {
     pub fn report(
         &self,
         placement: &Placement,
-    ) -> crate::Result<Vec<oer_build_image_report::hot::UncachedRoot>> {
+    ) -> crate::Result<Vec<oer_build_image_report::sram_reach::UncachedRoot>> {
         crate::uncached::part(&self.image, &placement.linked())
     }
 }

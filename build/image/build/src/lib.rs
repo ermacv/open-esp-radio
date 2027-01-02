@@ -38,7 +38,6 @@ pub mod esp_idf;
 pub mod exclusion;
 mod flash_window;
 mod harts;
-mod hot;
 pub mod images;
 pub mod index;
 mod installed_trap;
@@ -190,7 +189,6 @@ pub fn build(parent: oer_host_os_process::Parent, spec: &ImageSpec) -> Result<Bu
             cached_polls: &declared.cached_polls,
             reviews: &declared.reviews,
             panics: &panics,
-            hot: declared.hot,
             radio: declared.radio,
             console: declared.console,
         },

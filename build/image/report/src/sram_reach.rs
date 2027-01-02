@@ -1,5 +1,6 @@
-//! Hot code calling cold, and code in SRAM nothing hot reaches, as the
-//! record holds it ([`HotReach::render`]). A report: it decides nothing.
+//! What of the interrupt's code lies outside SRAM, and the code in SRAM that nothing which
+//! must lie there reaches, as the
+//! record holds it ([`SramReach::render`]). A report: it decides nothing.
 
 use serde::{Deserialize, Serialize};
 
@@ -27,42 +28,23 @@ impl Place {
     }
 }
 
-/// The interrupt and hot code's reach out of SRAM, and SRAM code nothing
-/// hot reaches.
+/// The interrupt code's reach out of SRAM, what the marked functions take into it, and the
+/// SRAM code that neither reaches.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct HotReach {
+pub struct SramReach {
     /// The interrupt code outside SRAM, as the interrupt check found it,
     /// each by the interrupt context that reaches it.
     pub interrupt_code: Vec<(String, Reached)>,
     /// The interrupt code's data in cached memory.
     pub interrupt_data: CachedData,
-    /// The functions marked hot, those that the image takes first, and the largest first among
-    /// each.
-    pub hot_functions: Vec<HotFunction>,
-    /// The functions outside SRAM the hot code reaches.
-    pub hot_code: Vec<Reached>,
-    /// The hot code's data in cached memory.
-    pub hot_data: CachedData,
     /// The functions that must run without the cache by their mark, each with its reach.
     pub uncached: Vec<UncachedRoot>,
     /// What of the code that must run without the cache, and of its data, lies in the SRAM
     /// by the image's word for a section alone.
     pub by_image: Vec<ByImage>,
-    /// The functions in SRAM no interrupt root, no marked and no hot function reach.
+    /// The functions in SRAM no interrupt root, and no marked function reach.
     pub unreached_sram: Vec<Unreached>,
-}
-
-/// A function marked `#[hot(N)]`.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct HotFunction {
-    pub function: String,
-    pub size: u32,
-    pub place: Place,
-    /// The hot section it lies in; none for one of a level that the image does not take, which
-    /// lies with the ordinary code.
-    pub section: Option<String>,
 }
 
 /// A function outside SRAM a root reaches, and the chain to it.
@@ -187,7 +169,7 @@ pub struct CachedData {
     pub functions: Vec<(String, usize)>,
 }
 
-/// A function in SRAM nothing hot reaches.
+/// A function in SRAM that nothing which must lie there reaches.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Unreached {
@@ -215,18 +197,11 @@ impl CachedData {
     }
 }
 
-impl HotReach {
-    /// The marked functions in the hot sections: those of the levels the image takes.
-    pub fn taken(&self) -> impl Iterator<Item = &HotFunction> {
-        self.hot_functions
-            .iter()
-            .filter(|hot| hot.section.is_some())
-    }
-
+impl SramReach {
     /// The text report.
     pub fn render(&self) -> String {
         let mut out = String::from(
-            "hot code calling cold, and SRAM code nothing hot reaches: calls by the stack \
+            "the interrupt's code outside SRAM, and SRAM code that nothing needs there: calls by the stack \
              analysis' call graph, data by relocations (a read through a pointer the code is \
              passed is not seen, so each list is at least what it shows); decides nothing\n",
         );
@@ -247,45 +222,6 @@ impl HotReach {
             push_line!(out, "  none");
         }
         self.interrupt_data.render(&mut out, "interrupt");
-        push_line!(
-            out,
-            "\nhot code: {} functions in the hot sections, {} bytes of the SRAM; {} marked at a \
-             level that the image does not take:",
-            self.taken().count(),
-            self.taken()
-                .filter(|hot| hot.place == Place::Sram)
-                .fold(0_u64, |sum, hot| sum.saturating_add(hot.size.into())),
-            self.hot_functions
-                .len()
-                .saturating_sub(self.taken().count())
-        );
-        for hot in &self.hot_functions {
-            push_line!(
-                out,
-                "  {:>6} {} {} {}",
-                hot.size,
-                hot.place.name(),
-                hot.section.as_deref().unwrap_or("not taken"),
-                hot.function
-            );
-        }
-        push_line!(
-            out,
-            "functions they reach outside SRAM (where it lies, function: chain from a hot root):"
-        );
-        for reached in &self.hot_code {
-            push_line!(
-                out,
-                "  {} {}: {}",
-                reached.place.name(),
-                reached.function,
-                reached.chain.join(" -> ")
-            );
-        }
-        if self.hot_code.is_empty() {
-            push_line!(out, "  none");
-        }
-        self.hot_data.render(&mut out, "hot");
         push_line!(
             out,
             "\nfunctions that must run without the cache by their mark, and what each takes into \
@@ -309,7 +245,7 @@ impl HotReach {
         }
         push_line!(
             out,
-            "\nfunctions in SRAM that no interrupt root, no marked and no hot function reaches: {}",
+            "\nfunctions in SRAM that no interrupt root and no marked function reaches: {}",
             self.unreached_sram.len()
         );
         for unreached in &self.unreached_sram {

@@ -789,7 +789,6 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 stack_policy: root.join("unused.toml"),
                 harts: Vec::new(),
                 sections: oer_build_chip_profile::image_sections::ImageSections::default(),
-                hot: None,
                 installed_traps: Vec::new(),
                 stack_reviews: Vec::new(),
             })
@@ -843,72 +842,6 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 assert!(!text.contains("sized_from_bound"), "{text}");
                 // Stop here: this test checks the contract handoff before any
                 // analysis or output ELF is available.
-                17
-            },
-        )
-        .unwrap();
-        assert_eq!(status, 17);
-    }
-}
-
-#[test]
-fn the_first_pass_links_the_hot_levels_the_image_takes() {
-    for (chip, hot, expected) in [
-        ("esp32s31", Some(2), [true, true, false]),
-        ("esp32s31", None, [false, false, false]),
-    ] {
-        let fs = Memory::new();
-        let root = Path::new("/repository");
-        for (path, text) in oer_build_chip_facts::tracked::FILES {
-            fs.put(&root.join(path), text.as_bytes()).unwrap();
-        }
-        let spec = root.join(strict::SPEC_FILE);
-        fs.put(
-            &spec,
-            toml::to_string(&strict::Spec {
-                root: root.to_owned(),
-                chip: chip.to_owned(),
-                stack_policy: root.join("unused.toml"),
-                harts: Vec::new(),
-                sections: oer_build_chip_profile::image_sections::ImageSections::default(),
-                hot: hot.map(|level| hot::Level::try_from(level).unwrap()),
-                installed_traps: Vec::new(),
-                stack_reviews: Vec::new(),
-            })
-            .unwrap()
-            .as_bytes(),
-        )
-        .unwrap();
-        let mut arguments = vec![
-            OsString::from("-Truntime.x"),
-            "-o".into(),
-            root.join("runtime.elf").into(),
-        ];
-        let part = root.join(oer_build_chip_render::parts::IMAGE);
-        let status = link(
-            oer_host_os_process::Parent::test_owner(),
-            &fs,
-            &mut oer_build_image_report::steps::Laps::start(&std::time::Duration::default),
-            &mut arguments,
-            strict::InputSections {
-                code: &[],
-                data: &[],
-            },
-            Analysis {
-                spec: Some(&spec),
-                stack_sizes: &[],
-            },
-            |_: &[OsString]| {
-                // The image's part is in the linker's search path before the
-                // first pass: the levels the image takes, and no other.
-                let text = String::from_utf8(fs.read(&part).unwrap()).unwrap();
-                for (level, taken) in (1..).zip(expected) {
-                    assert_eq!(
-                        text.contains(&format!(".hot.{level}.text :")),
-                        taken,
-                        "{text}"
-                    );
-                }
                 17
             },
         )

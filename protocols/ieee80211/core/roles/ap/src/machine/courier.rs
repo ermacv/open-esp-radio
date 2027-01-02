@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::AP_FRAME_CAPACITY;
-use super::run::NetworkKey;
+use super::renewal::NetworkKey;
 use crate::client::{Lies, Ready, Told};
 
 /// What an access point shares with its engine.
@@ -468,6 +468,19 @@ impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS
     pub(super) fn switch(&mut self, switch: BssSwitch) -> Option<Command<T, K, CLIENTS>> {
         let ticket = self.permits_mut()?.switch.take(())?;
         Some(BssCommand::Switch(ticket, switch))
+    }
+
+    /// Tell it the group's next key.
+    pub(super) fn group_key(&mut self, key: NetworkKey) -> Option<Command<T, K, CLIENTS>> {
+        let NetworkKey { key_id, key } = key;
+        let has = self.permits_mut()?;
+        let room = has.bss_key.take(())?;
+        let ticket = has.group_key.take(())?;
+        Some(BssCommand::GroupKey(
+            ticket,
+            key_id,
+            Occupied::fill(room, key),
+        ))
     }
 
     /// Leave the interface empty, the last command of a run.

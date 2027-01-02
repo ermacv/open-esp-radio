@@ -90,13 +90,11 @@ pub struct HeldLink {
 }
 
 /// The S31's runtime link of `facts` with `harts` harts, as a link renders
-/// it, with the image's part of hot
-/// level `hot` and the link's part of `data`
+/// it, with the link's part of `data`
 /// (`oer_build_chip_render::parts`).
 pub fn runtime_link(
     facts: &oer_build_chip_facts::Facts,
     harts: u32,
-    hot: u8,
     data: &oer_build_chip_render::parts::LinkData,
 ) -> HeldLink {
     use oer_build_chip_render::{StagedLayout, parts, script};
@@ -122,7 +120,6 @@ pub fn runtime_link(
     let mut held_parts = Vec::new();
     for (name, text) in [
         ("module.x", scripts.module),
-        (parts::IMAGE, parts::image(&rows, hot).unwrap()),
         (parts::LINK, parts::link(&rows, data).unwrap()),
     ] {
         let include = format!("INCLUDE \"{name}\"\n");

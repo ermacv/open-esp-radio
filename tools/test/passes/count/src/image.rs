@@ -83,8 +83,8 @@ pub(crate) struct Image {
     /// It reads the program's units as they are asked for, so one asks at a time.
     symbolizer: Mutex<Symbolizer>,
     segments: Vec<(At, Use, Vec<u8>)>,
-    /// The sections of functions whose authors marked them for a place: where each begins and ends, and the mark.
-    marked: Vec<(u32, u32, String)>,
+    /// The sections of functions marked to run without the cache: where each begins and ends.
+    uncached: Vec<(u32, u32)>,
 }
 
 fn address(of: u64) -> Result<u32> {
@@ -298,17 +298,13 @@ impl Image {
                 }
             }
         }
-        let mut marked = Vec::new();
+        let mut uncached = Vec::new();
         for section in elf.sections() {
-            let mark = if section.name.starts_with(".uncached.text.") {
-                "uncached".to_owned()
-            } else if let Some(level) = section.name.strip_prefix(".hot.") {
-                format!("hot {}", level.split('.').next().unwrap_or(""))
-            } else {
+            if !section.name.starts_with(".uncached.text.") {
                 continue;
-            };
+            }
             let begins = address(section.address)?;
-            marked.push((begins, begins.saturating_add(address(section.size)?), mark));
+            uncached.push((begins, begins.saturating_add(address(section.size)?)));
         }
         Ok(Self {
             functions,
@@ -318,7 +314,7 @@ impl Image {
             fails,
             symbolizer: Mutex::new(Symbolizer::new(bytes)?),
             segments,
-            marked,
+            uncached,
         })
     }
 
@@ -341,12 +337,12 @@ impl Image {
     }
 
     /// What the author of the function at `pc` said of its place.
-    pub(crate) fn marked(&self, pc: u32) -> Option<&str> {
-        let of = self
-            .marked
+    pub(crate) fn marked(&self, pc: u32) -> Option<&'static str> {
+        let uncached = self
+            .uncached
             .iter()
-            .find(|(from, to, _)| (*from..*to).contains(&pc));
-        of.map(|(.., mark)| mark.as_str())
+            .any(|(from, to)| (*from..*to).contains(&pc));
+        uncached.then_some("uncached")
     }
 
     /// The function that `pc` lies in.

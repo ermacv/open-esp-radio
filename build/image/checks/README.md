@@ -155,7 +155,7 @@ level number or a handler's name, decides the rules:
   Functions beyond the cut are the task's; any function also reached on a strict
   path remains strict. Only a level task's level grants this task-side
   permission: the task and its callees may execute from PSRAM as well as
-  SRAM/ROM, its hot path placed in SRAM by `#[hot]`. Cached flash XIP is
+  SRAM/ROM, what must run without the cache placed in SRAM by `#[uncached]`. Cached flash XIP is
   forbidden on both sides. The strict part's
   cached data is reported as for hardware levels; its waker calls are not
   checked (a task wakes itself).
@@ -238,7 +238,7 @@ report's part (`oer_build_image_report::copies::Copies`): every site with
 its return address, its caller's code range, its source and roots, and the
 copy entries' code ranges.
 
-Each site carries two marks. **Repeated**: the site lies in a loop of
+Each site says whether it is **repeated**: the site lies in a loop of
 its function's own control-flow graph (`FunctionFacts::edges`, asked by
 `FunctionFacts::loop_head`), or a caller on a way from a root calls
 towards it from inside a loop of that caller's graph; the nearest such
@@ -246,13 +246,11 @@ loop is named by its function, its head and the calls between it and the
 site. The calls are the stack analysis' own: its resolved transfers and
 the resolutions of the others. A function on the way with an indirect
 jump the analysis did not follow makes the mark "unknown" where no loop
-is found nearer. **Hot**: the site's function or such a caller lies in
-the hot code, the sections `.hot.text` and `.hot.<N>.text` by their
-addresses. The sites of a constant size of at least 64 bytes
-(`copies::MARKED_BYTES`), and the variable ones, whose nearest loop or hot
-function lies at most one call above them (`copies::NEAREST_CALLS`) are
+is found nearer. The sites of a constant size of at least 64 bytes
+(`copies::MARKED_BYTES`), and the variable ones, whose nearest loop
+lies at most one call above them (`copies::NEAREST_CALLS`) are
 listed one by one, the largest first and the variable ones last; the JSON
-carries both marks on every site. How often a site runs is not known statically:
+carries the mark on every site. How often a site runs is not known statically:
 a mark says where it may repeat, and decides nothing.
 
 **On the longest path.** For each interrupt level, exception and task root the
@@ -415,9 +413,7 @@ declares plus its guard. Checks use the actual linked ranges; the SRAM region
 limits them. A second-pass bound that differs from the first, or a bound plus
 margin that no longer fits, fails without another link.
 Strict code has no manual function-section annotations. The staged platform
-places its assembly entry and trap code in SRAM;
-hot code (`#[hot(N)]`) is the image's choice of levels, written by the image
-linker in the image's part `image.x` ([placement and stacks](../linker/README.md#placement-and-stacks)).
+places its assembly entry and trap code in SRAM.
 The post-build interrupt check
 verifies the final ELF.
 

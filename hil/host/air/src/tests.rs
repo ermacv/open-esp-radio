@@ -1,6 +1,7 @@
 //! The count over frames made here, as the octets of a file.
 
 use crate::farewells::{Farewell, farewells};
+use crate::group_keys;
 use std::time::Duration;
 
 use oer_portable_values_power::Dbm;
@@ -1217,4 +1218,29 @@ fn a_comeback_is_told_frame_by_frame() {
             ("sealed", false, false, false),
         ]
     );
+}
+
+/// The group's frames of one access point, sealed, by the Key IDs as they follow each other. What is open, for one receiver
+/// or another's counts nowhere.
+#[test]
+fn the_group_s_keys_are_told_as_they_follow_each_other() {
+    const SEALED: [u8; 2] = [0x08, 0x42];
+    let all = [0xff; 6];
+    let under = |key_id: u8| [1, 0, 0, 0x20 | key_id << 6, 0, 0, 0, 0];
+    let with_qos = [&[0, 0][..], &under(2)].concat();
+    let mut file = File::new();
+    for frame in [
+        between(SEALED, SENDER, all, &under(1)),
+        between(SEALED, STRANGER, all, &under(3)),
+        between(SEALED, SENDER, STRANGER, &under(0)),
+        between([0x08, 0x02], SENDER, all, &under(3)),
+        between(SEALED, SENDER, all, &under(1)),
+        between([0x88, 0x42], SENDER, all, &with_qos),
+        between(SEALED, SENDER, all, &under(1)),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let told = group_keys(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = told.iter().map(|under| (under.key_id, under.frames));
+    assert_eq!(told.collect::<Vec<_>>(), [(1, 2), (2, 1), (1, 1)]);
 }

@@ -1596,7 +1596,6 @@ dependencies = [
  "oer-host-os-process",
  "oer-portable-machine-isa",
  "oer-portable-machine-riscv",
- "oer-portable-memory-hot",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "rustc-demangle",
@@ -2199,8 +2198,8 @@ dependencies = [
  "oer-ip-espressif-spi1-mem-c-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
- "oer-portable-memory-hot",
  "oer-portable-memory-placement",
+ "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-address-space",
@@ -2234,8 +2233,8 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
- "oer-portable-memory-hot",
  "oer-portable-memory-placement",
+ "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-address-space",
@@ -2294,8 +2293,8 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
- "oer-portable-memory-hot",
  "oer-portable-memory-placement",
+ "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-counter",
@@ -3942,10 +3941,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-portable-memory-hot"
-version = "0.1.0"
-
-[[package]]
 name = "oer-portable-memory-placement"
 version = "0.1.0"
 dependencies = [
@@ -3954,6 +3949,10 @@ dependencies = [
  "oer-tools-test-ui-cases",
  "static_assertions",
 ]
+
+[[package]]
+name = "oer-portable-memory-uncached"
+version = "0.1.0"
 
 [[package]]
 name = "oer-portable-memory-waker"
@@ -4914,8 +4913,8 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
- "oer-portable-memory-hot",
  "oer-portable-memory-placement",
+ "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",

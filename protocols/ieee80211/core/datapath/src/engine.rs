@@ -4400,6 +4400,9 @@ where
 /// Of a queue whose chain is on the air none is taken: the chain's frames are older, and
 /// the window would pass them. Its end makes them ask again.
 ///
+/// Nor is one taken of a queue with a frame of the controller's: that one's buffer is the controller's, and would not come to
+/// the network, and the same frame would be given anew and taken again.
+///
 /// Nor is one taken of a queue of `goers`, which a client's poll is answered from. Its other
 /// queues give theirs: the answer may wait for a buffer itself, and with every buffer the
 /// client's own nobody would ever be sent anything.
@@ -4433,13 +4436,18 @@ where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
 {
+    let mut given = QueueSet::EMPTY;
+    parts.given(&mut given);
     let laid = |peer: Peer<PEERS>| {
         WmmUserPriority::ALL
             .into_iter()
             .map(move |tid| QueueId::new(peer, tid))
             .filter(|queue| {
                 let now = port.queue(queue.list());
-                !goers.stands(*queue) && now.waiting().get() != 0 && now.out.get() == 0
+                !goers.stands(*queue)
+                    && !given.has(*queue)
+                    && now.waiting().get() != 0
+                    && now.out.get() == 0
             })
             .min_by_key(|queue| precedence(queue.tid()))
     };

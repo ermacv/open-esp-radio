@@ -24,7 +24,6 @@ pub(crate) fn cargo(
         cached_polls,
         own_reviews,
         panics,
-        hot,
         radio,
         output,
         previous_link,
@@ -71,7 +70,6 @@ pub(crate) fn cargo(
             stack_policy: spec.stack_policy.clone(),
             harts: harts.to_vec(),
             sections,
-            hot,
             installed_traps: installed.to_vec(),
             stack_reviews: own_reviews.to_vec(),
         };

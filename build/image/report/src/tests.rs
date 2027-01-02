@@ -173,7 +173,7 @@ fn the_parts_stand_in_the_records_order() {
             "runtime-frames.txt",
             "interrupt-reachability.txt",
             "interrupt-stack-profile.txt",
-            "runtime-hot-reach.txt",
+            "runtime-sram-reach.txt",
             "interrupt-stack.txt",
             "interrupt-placement.txt",
             "runtime-stack.txt",

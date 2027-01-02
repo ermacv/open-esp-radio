@@ -10,13 +10,15 @@
 //! Message 3 carries the group keys' packet numbers of that moment, a repeat
 //! as the first. The access point keeps its peer table, the response windows'
 //! timing, the group keys and the Message 3 key data it advertises, and
-//! transmission. The SAE side of an access point is [`crate::sae::responder`].
+//! transmission. Of a handshake that ended [`RsnApConnected`] keeps what a later Group Message 1 takes.
+//! The SAE side of an access point is [`crate::sae::responder`].
 //!
 //! Received EAPOL reaches this module; nothing here panics on it.
 
+use crate::crypto::{Kek, RsnKeyConfirmationKey};
 use crate::{
     Akm, AssociationSecurityBinding, EapolKeyFrame, EapolKeyMessage, Pmk, Ptk, PtkContext,
-    frames::{RsnPlainKeyData, RsnSigned, RsnUnwritten, message1, message3},
+    frames::{RsnPlainKeyData, RsnSigned, RsnUnwritten, group_message1, message1, message3},
     nonce::FreshNonce,
     state::RsnStateError,
 };
@@ -477,6 +479,100 @@ impl Message3<'_> {
         .write(place, engines)?;
         awaited.record(counter);
         Ok(message)
+    }
+}
+
+/// What an access point keeps of a client whose handshake ended, to tell it of a new group key
+/// (IEEE Std 802.11-2024, 12.7.7): the keys that sign and wrap, and the counters. The pairwise key is
+/// with who installed it.
+pub struct RsnApConnected {
+    confirmation: RsnKeyConfirmationKey,
+    encryption: Kek,
+    /// The last replay counter handed out, the handshake's among them.
+    last_counter: ReplayCounter,
+    /// The answers awaited to the present exchange's message.
+    awaited: AwaitedAnswers,
+}
+
+impl RsnApHandshake {
+    /// What is kept of it behind its Message 4; `None` before its Message 2.
+    pub fn connected(&self) -> Option<RsnApConnected> {
+        let (confirmation, encryption) = self.ptk()?.connected_keys();
+        Some(RsnApConnected {
+            confirmation,
+            encryption,
+            last_counter: self.last_counter,
+            awaited: AwaitedAnswers::NONE,
+        })
+    }
+}
+
+impl RsnApConnected {
+    /// Another key is told from here on: no answer to a message that brought the one before is awaited.
+    pub const fn begins(&mut self) {
+        self.awaited = AwaitedAnswers::NONE;
+    }
+
+    /// Write the Group Message 1 that brings `material`'s keys into the front of `place`, under the next replay counter,
+    /// each repeat under one of its own: the message. A Group Message 2 may answer it or any earlier one of
+    /// the window.
+    ///
+    /// # Errors
+    ///
+    /// It was not built: its counter stays spent and is not awaited, and an earlier one stays so.
+    pub fn group_message1<'p, const K: usize, E: Engines>(
+        &mut self,
+        material: &Message3Material<'_, K>,
+        place: &'p mut [u8],
+        engines: &mut E,
+    ) -> Result<&'p mut [u8], RsnApUnbuilt<E::Stop>> {
+        let counter = take_counter(&mut self.last_counter);
+        let akm = self.confirmation.akm();
+        let mut buffer = RsnKeyData::new();
+        let wrapped = buffer
+            .plaintext(material.key_data.as_bytes())
+            .map_err(|_| RsnApUnbuilt::KeyData)?;
+        rfc3394::wrap(engines.aes(), self.encryption.aes_key(), wrapped)?;
+        let message = RsnSigned {
+            fields: group_message1(
+                akm,
+                counter,
+                material.group_packet_number.receive_sequence(),
+                wrapped,
+            ),
+            akm,
+            kck: self.confirmation.kck(),
+        }
+        .write(place, engines)?;
+        self.awaited.record(counter);
+        Ok(message)
+    }
+
+    /// Whether `key`, which the client sent under its pairwise key, answers a Group Message 1 of the present exchange.
+    ///
+    /// # Errors
+    ///
+    /// It is none, it answers none that is awaited, or its MIC does not verify; or the engine stopped.
+    pub fn on_group_message2<E: Engines>(
+        &self,
+        key: EapolKeyFrame<'_>,
+        engines: &mut E,
+    ) -> Result<(), RsnApError<E::Stop>> {
+        let refused = |why| Err(RsnApError::Rejected(why));
+        if key.key_info().descriptor_version() != self.confirmation.akm().key_descriptor_version() {
+            return refused(RsnStateError::UnsupportedDescriptorVersion);
+        }
+        if key.message() != EapolKeyMessage::GroupMessage2 {
+            return refused(RsnStateError::UnsupportedMessage);
+        }
+        if !self.awaited.contains(key.replay_counter()) {
+            return refused(RsnStateError::ReplayCounterMismatch);
+        }
+        match key.verify_mic_with_confirmation_key(&self.confirmation, engines) {
+            Ok(()) => Ok(()),
+            Err(MicFailure::Mismatch) => refused(RsnStateError::InvalidMic),
+            Err(MicFailure::Engine(stop)) => Err(RsnApError::Engine(stop)),
+        }
     }
 }
 
