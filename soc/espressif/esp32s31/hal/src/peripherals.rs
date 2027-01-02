@@ -10,7 +10,6 @@
 //! - [`efuse`]: the factory identity from eFuse;
 //! - [`reset_cause`]: why each HP core last left reset;
 //! - [`sha`]: the SHA accelerator;
-//! - [`sleep`]: the PMU's light-sleep request and the LP timer that wakes it;
 //! - [`software_interrupt`]: the FROM_CPU software interrupt lines;
 //! - [`system_timer`]: the SYSTIMER counter and comparators;
 //! - [`timer_group`]: the two timer groups' alarms, each its timer 0;

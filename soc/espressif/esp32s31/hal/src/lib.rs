@@ -6,7 +6,7 @@
 //!
 //! Each first-level module uses those before it in this order alone:
 //!
-//! - [`types`]: values, without access to a register; [`power`]: sleep;
+//! - [`types`]: values, without access to a register;
 //! - [`peripherals`]: the ordinary blocks;
 //! - [`system`]: the root ([`system::root`]), which claims the chip once and splits the PAC's
 //!   partitions among all of these, the bootstrap's owners, the harts and the platform's port. The
@@ -20,7 +20,6 @@ extern crate std;
 #[cfg(any(test, feature = "test-support"))]
 extern crate alloc;
 
-pub mod power;
 pub mod system;
 pub mod types;
 
