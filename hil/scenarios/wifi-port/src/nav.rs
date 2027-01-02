@@ -2725,11 +2725,11 @@ fn identifier_zero(cx: &mut Cx<'_>) -> Result<(), Failure> {
             measure: Some(Measure::Frames(trigger, 50)),
         };
         let went = format!("{:?}", cx.device(speaks)?.call(probe, STEP)?);
-        let (_, busy, _) = ear_of_the_third(cx)?;
+        let (_, busy, ear) = ear_of_the_third(cx)?;
         let now = answered(cx)?;
         ear::heard(listening).map(|_| ())?;
         let told = serde_json::json!({
-            "laptop": laptop, "went": went, "busy": busy, "stands": stands,
+            "laptop": laptop, "went": went, "busy": busy, "ear": ear, "stands": stands,
             "taken": now[0].wrapping_sub(was[0]) & 0xffff, "answered": [was[1], now[1]],
         });
         keep(cx, asks, &format!("zero/{name}"), &told);
