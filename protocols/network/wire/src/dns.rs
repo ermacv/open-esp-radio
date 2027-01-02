@@ -541,18 +541,14 @@ impl<'a> PlacedName<'a> {
 
 /// Whether two names have the same labels: case says nothing (RFC 4343, 3).
 fn alike<'a, 'b>(
-    one: impl Iterator<Item = &'a [u8]>,
+    mut one: impl Iterator<Item = &'a [u8]>,
     mut other: impl Iterator<Item = &'b [u8]>,
 ) -> bool {
-    for label in one {
-        if !other
+    one.all(|label| {
+        other
             .next()
             .is_some_and(|other| other.eq_ignore_ascii_case(label))
-        {
-            return false;
-        }
-    }
-    other.next().is_none()
+    }) && other.next().is_none()
 }
 
 /// The labels of a name, which ends where it is broken.

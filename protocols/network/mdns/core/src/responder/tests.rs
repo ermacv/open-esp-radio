@@ -1,6 +1,7 @@
 extern crate std;
 
 use std::boxed::Box;
+use std::format;
 use std::string::{String, ToString as _};
 use std::vec;
 use std::vec::Vec;
@@ -1009,4 +1010,80 @@ fn a_message_that_says_one_thing_again_and_again_is_answered_once() {
         kinds(&goes(&mut host, at(40_000), at(50_000))[0].1).0,
         ["A"]
     );
+}
+
+/// RFC 6762, 7.1: a name of a kind is many hosts', and ours may stand behind any number of theirs.
+#[test]
+fn what_an_asker_knows_of_us_stands_behind_what_he_knows_of_others() {
+    for others in [7, 30] {
+        let labels: Vec<_> = (0..others).map(|nth| format!("Another {nth}")).collect();
+        let mut known: Vec<_> = labels.iter().map(|other| there_is(other)).collect();
+        for (answers, last) in [(1, None), (0, Some((THERE, Life::OF_ANOTHER)))] {
+            known.extend(last);
+            let mut host = standing();
+            hears(
+                &mut host,
+                at(20_000),
+                (from(2), Came::ToTheGroup),
+                &asks(&[(HTTP, 12, 1)], false, &known),
+            );
+            let all = goes(&mut host, at(20_000), at(30_000));
+            assert_eq!(all.len(), answers, "behind {others}");
+        }
+    }
+}
+
+/// RFC 6762, 9: and so may the word of one who has our name.
+#[test]
+fn a_name_that_another_tells_behind_many_services_is_asked_for_again() {
+    for others in [7, 30] {
+        let labels: Vec<_> = (0..others).map(|nth| format!("Another {nth}")).collect();
+        let mut told: Vec<_> = labels.iter().map(|other| there_is(other)).collect();
+        for (stands, last) in [
+            (Stands::Ours, None),
+            (Stands::Asked, Some((host_at(7), Life::OF_A_HOST))),
+        ] {
+            told.extend(last);
+            let mut host = standing();
+            hears(
+                &mut host,
+                at(20_000),
+                (from(7), Came::ToTheGroup),
+                &tells(&told),
+            );
+            assert_eq!(name(&host).1, stands, "behind {others}");
+        }
+    }
+}
+
+/// A name that comes to the number of ours and is another was made so, and what stands behind it is not read.
+#[test]
+fn a_record_made_to_look_like_ours_ends_the_reading() {
+    let every_kind = b"\x09_services\x07_dns-sd\x04_udp\x05local\x00";
+    // The second comes to what the first does.
+    let ours: &[u8] = b"\x05_http\x04_tcp\x05local\x00";
+    let alike: &[u8] = b"\x05_http\x04_tcp\x07avyuuad\x00";
+    for (known, answers) in [(&[ours][..], 0), (&[alike, ours][..], 1)] {
+        let count = u8::try_from(known.len()).unwrap();
+        let mut message = vec![0, 0, 0, 0, 0, 1, 0, count, 0, 0, 0, 0];
+        message.extend(every_kind);
+        message.extend([0, 12, 0, 1]);
+        for name in known {
+            message.extend([0xC0, 12, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0]);
+            message.push(u8::try_from(name.len()).unwrap());
+            message.extend(*name);
+        }
+        let mut host = standing();
+        hears(&mut host, at(20_000), (from(2), Came::ToTheGroup), &message);
+        assert_eq!(goes(&mut host, at(20_000), at(30_000)).len(), answers);
+    }
+}
+
+/// Another's service of our kind.
+fn there_is(other: &str) -> (Record<'_>, Life) {
+    let LocalName::Kind(kind) = HTTP else {
+        panic!("a kind");
+    };
+    let data = Data::There(LocalName::Service(label(other), kind));
+    (Record { name: HTTP, data }, Life::OF_ANOTHER)
 }

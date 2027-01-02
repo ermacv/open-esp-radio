@@ -57,10 +57,15 @@ chance, a recommendation.
 ## What a message costs
 
 Each message is read once, whatever it asks, and its names are compared by what they come to (`Sought`), so that most are told
-apart by one number. Two bounds hold the dearest below a millisecond of a hart at 320 MHz, some 250 000 instructions: the names of
-one message are walked for 1 024 octets and four times its length, which a list of sixty services does not reach, or it is no
-message; and as many questions for our names, and records of them, are read as we have records. `cargo passes --case mdns`
-counts eight such messages.
+apart by one number. Three bounds hold the dearest below a millisecond of a hart at 320 MHz, some 273 000 instructions:
+
+- The names of one message are walked for 1 024 octets and four times its length, which a list of sixty services does not reach,
+  or it is no message.
+- As many questions for our names, and records of those that are ours alone, are read as we have records. The names of a kind of
+  services are many hosts', so their records are read all.
+- A record that comes to the number of ours and is another was made so, and the message is read no further.
+
+`cargo passes --case mdns` counts such messages.
 
 **It proves nothing.** Who is in the network can say that he is `lamp.local`, and whom a browser believes is not decided here. Who
 must know whom he talks to has TLS.

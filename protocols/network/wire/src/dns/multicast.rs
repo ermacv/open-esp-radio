@@ -291,7 +291,7 @@ fn same(one: AnyLabels<'_>, other: LocalName<'_>) -> bool {
 /// What a name comes to, the case of its letters apart: two that are alike have one. Two that are not may have one too, so it
 /// tells only which names are worth comparing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Digest(u32);
+pub struct Digest(u32);
 
 impl Digest {
     /// Of no label. FNV-1a's basis, and its prime below.
@@ -324,8 +324,8 @@ impl<'a> Sought<'a> {
         }
     }
 
-    fn is(&self, name: &PlacedName<'_>, digest: Digest) -> bool {
-        self.digest == digest && same(AnyLabels::Theirs(name.labels()), self.name)
+    fn is(&self, walked: &Walked<'_>) -> bool {
+        self.digest == walked.knows && walked.is(self.name)
     }
 }
 
@@ -546,10 +546,10 @@ impl<'a> Message<'a> {
         if header.opcode() != 0 || header.code() != 0 {
             return Err(NoMessage);
         }
-        let steps = &mut WALKED.saturating_add(octets.len().saturating_mul(4));
+        let within = &mut Within(WALKED.saturating_add(octets.len().saturating_mul(4)));
         let mut at = HEADER_LEN;
         for _ in 0..header.questions() {
-            at = question(octets, at, steps)?.1;
+            at = question(octets, at, within)?.1;
         }
         let made = Self {
             octets,
@@ -558,7 +558,7 @@ impl<'a> Message<'a> {
         };
         let mut records = made.records();
         while records.left() {
-            records.step(steps)?;
+            records.step(within)?;
         }
         Ok(made)
     }
@@ -593,7 +593,7 @@ impl<'a> Message<'a> {
         core::iter::from_fn(move || {
             left = left.checked_sub(1)?;
             // It was walked before, within its bound.
-            let (asked, behind) = question(octets, at, &mut { usize::MAX }).ok()?;
+            let (asked, behind) = question(octets, at, &mut Compares).ok()?;
             at = behind;
             Some(asked)
         })
@@ -612,18 +612,16 @@ impl<'a> Message<'a> {
 }
 
 /// The question at `at` of `message`, and where the octets behind it begin.
-fn question<'m>(
+fn question<'m, W: Walks>(
     message: &'m [u8],
     at: usize,
-    steps: &mut usize,
-) -> Result<(Asked<'m>, usize), NoMessage> {
-    let name = PlacedName { message, at };
-    let (behind, digest) = walk(name, steps)?;
+    walks: &mut W,
+) -> Result<(Asked<'m, W::Knows>, usize), NoMessage> {
+    let (name, behind) = walk(PlacedName { message, at }, walks)?;
     let mut reader = Reader::new(message.get(behind..).unwrap_or(&[]));
     let asks = Asks::from_bytes(reader.read().map_err(|_| NoMessage)?);
     let asked = Asked {
         name,
-        digest,
         kind: asks.kind(),
         class: asks.class(),
         answer: if asks.alone() {
@@ -635,33 +633,90 @@ fn question<'m>(
     Ok((asked, behind.saturating_add(QUESTION_LEN)))
 }
 
-/// Go through `name`, whose octets are taken from `steps`: where the octets behind it begin, and what it comes to.
-fn walk(name: PlacedName<'_>, steps: &mut usize) -> Result<(usize, Digest), NoMessage> {
+/// Who goes along the names of a message. It is read twice, each time for something else.
+trait Walks {
+    /// What he knows of a name behind it.
+    type Knows: Copy;
+    const BEGINS: Self::Knows;
+    /// A label, or `None` for a word that leads on and for the end.
+    fn takes(&mut self, knows: &mut Self::Knows, label: Option<&[u8]>) -> Result<(), NoMessage>;
+}
+
+/// The first time: so many octets may yet be walked.
+struct Within(usize);
+
+impl Walks for Within {
+    type Knows = ();
+    const BEGINS: () = ();
+
+    fn takes(&mut self, (): &mut (), label: Option<&[u8]>) -> Result<(), NoMessage> {
+        let octets = label.map_or(0, <[u8]>::len).saturating_add(1);
+        self.0 = self.0.checked_sub(octets).ok_or(NoMessage)?;
+        Ok(())
+    }
+}
+
+/// The second time, of a message that kept its bound: what each name comes to.
+struct Compares;
+
+impl Walks for Compares {
+    type Knows = Digest;
+    const BEGINS: Digest = Digest::EMPTY;
+
+    fn takes(&mut self, knows: &mut Digest, label: Option<&[u8]>) -> Result<(), NoMessage> {
+        if let Some(label) = label {
+            *knows = knows.with(label);
+        }
+        Ok(())
+    }
+}
+
+/// A name that was walked.
+#[derive(Clone, Copy, Debug)]
+struct Walked<'a, K = Digest> {
+    name: PlacedName<'a>,
+    knows: K,
+}
+
+impl<'a, K> Walked<'a, K> {
+    fn labels(&self) -> AnyLabels<'a> {
+        AnyLabels::Theirs(self.name.labels())
+    }
+
+    fn is(&self, ours: LocalName<'_>) -> bool {
+        same(self.labels(), ours)
+    }
+}
+
+/// Go through `name`: it, and where the octets behind it begin.
+#[inline(never)]
+fn walk<'a, W: Walks>(
+    name: PlacedName<'a>,
+    walks: &mut W,
+) -> Result<(Walked<'a, W::Knows>, usize), NoMessage> {
     let (mut at, mut run, mut behind) = (name.at, name.at, None);
     // The root's.
-    let (mut length, mut digest) = (1_usize, Digest::EMPTY);
+    let (mut length, mut knows) = (1_usize, W::BEGINS);
     loop {
-        // A label takes its octets, and a word that leads on, or the end, takes one.
-        let step = name.step(at, run).map_err(|_| NoMessage)?;
-        let length_of_it = match &step {
-            Step::Label(label, _) => label.len().saturating_add(1),
-            Step::On(_) | Step::Root => 1,
-        };
-        *steps = steps.checked_sub(length_of_it).ok_or(NoMessage)?;
-        match step {
+        match name.step(at, run).map_err(|_| NoMessage)? {
             Step::Label(label, next) => {
+                walks.takes(&mut knows, Some(label))?;
                 length = length.saturating_add(label.len()).saturating_add(1);
                 if length > NAME {
                     return Err(NoMessage);
                 }
-                digest = digest.with(label);
                 at = next;
             }
             Step::On(to) => {
+                walks.takes(&mut knows, None)?;
                 behind = behind.or(Some(at.saturating_add(2)));
                 (at, run) = (to, to);
             }
-            Step::Root => return Ok((behind.unwrap_or(at.saturating_add(1)), digest)),
+            Step::Root => {
+                walks.takes(&mut knows, None)?;
+                let walked = Walked { name, knows };
+                return Ok((walked, behind.unwrap_or(at.saturating_add(1))));
+            }
         }
     }
 }
@@ -676,9 +731,8 @@ pub enum Answer {
 
 /// A question of a message.
 #[derive(Clone, Copy, Debug)]
-pub struct Asked<'a> {
-    name: PlacedName<'a>,
-    digest: Digest,
+pub struct Asked<'a, K = Digest> {
+    name: Walked<'a, K>,
     kind: u16,
     class: Class,
     pub answer: Answer,
@@ -688,7 +742,7 @@ impl Asked<'_> {
     /// Whether it is for `name`, whatever kind it asks for.
     #[must_use]
     pub fn names(&self, name: &Sought<'_>) -> bool {
-        (self.class == INTERNET || self.class == ANY_CLASS) && name.is(&self.name, self.digest)
+        (self.class == INTERNET || self.class == ANY_CLASS) && name.is(&self.name)
     }
 
     /// Whether `record`, one of the name that it [names](Self::names), is of a kind that it asks for. SOURCE: RFC 6762, 6.
@@ -713,7 +767,7 @@ impl<'a> Records<'a> {
         self.answers != 0 || self.authorities != 0 || self.additionals != 0
     }
 
-    fn step(&mut self, steps: &mut usize) -> Result<Told<'a>, NoMessage> {
+    fn step<W: Walks>(&mut self, walks: &mut W) -> Result<Told<'a, W::Knows>, NoMessage> {
         let section = [
             (&mut self.answers, Section::Answers),
             (&mut self.authorities, Section::Authorities),
@@ -728,7 +782,7 @@ impl<'a> Records<'a> {
             message,
             at: self.at,
         };
-        let (fields_at, digest) = walk(name, steps)?;
+        let (name, fields_at) = walk(name, walks)?;
         let mut reader = Reader::new(message.get(fields_at..).unwrap_or(&[]));
         let fields = Fields::from_bytes(reader.read::<FIELDS>().map_err(|_| NoMessage)?);
         let data = reader
@@ -737,10 +791,10 @@ impl<'a> Records<'a> {
         let data_at = fields_at.saturating_add(FIELDS);
         self.at = data_at.saturating_add(data.len());
         let says = match fields.kind() {
-            PTR if fields.class() == INTERNET => Says::There(self.name_at(data_at, steps)?),
+            PTR if fields.class() == INTERNET => Says::There(self.name_at(data_at, walks)?),
             SRV if fields.class() == INTERNET => {
                 let (before, _) = data.split_first_chunk().ok_or(NoMessage)?;
-                let host = self.name_at(data_at.saturating_add(before.len()), steps)?;
+                let host = self.name_at(data_at.saturating_add(before.len()), walks)?;
                 Says::At(*before, host)
             }
             _ => Says::Octets(data),
@@ -748,7 +802,6 @@ impl<'a> Records<'a> {
         Ok(Told {
             section,
             name,
-            digest,
             kind: fields.kind(),
             class: fields.class(),
             whose: if fields.own() {
@@ -766,13 +819,14 @@ impl<'a> Records<'a> {
     }
 
     /// The name at `at`, which fills its record up to the end.
-    fn name_at(&self, at: usize, steps: &mut usize) -> Result<PlacedName<'a>, NoMessage> {
-        let name = PlacedName {
-            message: self.octets,
-            at,
-        };
-        match walk(name, steps)? {
-            (behind, _) if behind == self.at => Ok(name),
+    fn name_at<W: Walks>(
+        &self,
+        at: usize,
+        walks: &mut W,
+    ) -> Result<Walked<'a, W::Knows>, NoMessage> {
+        let message = self.octets;
+        match walk(PlacedName { message, at }, walks)? {
+            (name, behind) if behind == self.at => Ok(name),
             _ => Err(NoMessage),
         }
     }
@@ -783,36 +837,35 @@ impl<'a> Iterator for Records<'a> {
 
     fn next(&mut self) -> Option<Told<'a>> {
         // The message was read whole, so none is broken, and its names were walked within their bound.
-        self.step(&mut { usize::MAX }).ok()
+        self.step(&mut Compares).ok()
     }
 }
 
 /// What a record's data is, its names where they lie.
 #[derive(Clone, Copy, Debug)]
-enum Says<'a> {
-    There(PlacedName<'a>),
-    At([u8; 6], PlacedName<'a>),
+enum Says<'a, K> {
+    There(Walked<'a, K>),
+    At([u8; 6], Walked<'a, K>),
     Octets(&'a [u8]),
 }
 
 /// A record that somebody told.
 #[derive(Clone, Copy, Debug)]
-pub struct Told<'a> {
+pub struct Told<'a, K = Digest> {
     pub section: Section,
-    name: PlacedName<'a>,
-    digest: Digest,
+    name: Walked<'a, K>,
     kind: u16,
     class: Class,
     pub whose: Whose,
     pub life: Life,
-    says: Says<'a>,
+    says: Says<'a, K>,
 }
 
 impl Told<'_> {
     /// Whether it is of `name`.
     #[must_use]
     pub fn is_of(&self, name: &Sought<'_>) -> bool {
-        self.class == INTERNET && name.is(&self.name, self.digest)
+        self.class == INTERNET && name.is(&self.name)
     }
 
     /// Whether it is of the kind that `record` is of.
@@ -821,17 +874,27 @@ impl Told<'_> {
         self.kind == record.data.kind()
     }
 
+    /// Whether what it says that there is comes to what `name` does. Such a one is `name` itself, but for one in four
+    /// billions, and for those that somebody made so.
+    #[must_use]
+    pub fn comes_to(&self, name: &Sought<'_>) -> bool {
+        matches!(&self.says, Says::There(there) if there.knows == name.digest)
+    }
+
+    /// Whether it says that there is `name`, as a record of a kind of services does.
+    #[must_use]
+    pub fn leads_to(&self, name: &Sought<'_>) -> bool {
+        matches!(&self.says, Says::There(there) if name.is(there))
+    }
+
     /// Whether it, a record of the [same name](Self::is_of), says what `record` says: of a name in it case says nothing.
     #[must_use]
     pub fn says(&self, record: &Record<'_>) -> bool {
         self.is_of_its_kind(record)
             && match (self.says, record.data) {
-                (Says::There(name), Data::There(ours)) => {
-                    same(AnyLabels::Theirs(name.labels()), ours)
-                }
+                (Says::There(name), Data::There(ours)) => name.is(ours),
                 (Says::At(at, name), Data::At { host, port }) => {
-                    at == at_port(port)
-                        && same(AnyLabels::Theirs(name.labels()), LocalName::Host(host))
+                    at == at_port(port) && name.is(LocalName::Host(host))
                 }
                 _ => self.stands_to(record) == Ordering::Equal,
             }
@@ -850,8 +913,8 @@ impl Told<'_> {
         }
         let (at, address);
         let theirs = match self.says {
-            Says::There(name) => (&[][..], Then::Name(AnyLabels::Theirs(name.labels()))),
-            Says::At(ref at, name) => (&at[..], Then::Name(AnyLabels::Theirs(name.labels()))),
+            Says::There(name) => (&[][..], Then::Name(name.labels())),
+            Says::At(ref at, name) => (&at[..], Then::Name(name.labels())),
             Says::Octets(octets) => (octets, Then::Nothing),
         };
         let ours = match record.data {
@@ -951,7 +1014,7 @@ impl<'w> Letter<'w> {
         let asks = Asks::from_bytes([0; QUESTION_LEN])
             .with_kind(asked.kind)
             .with_class(asked.class);
-        self.question(AnyLabels::Theirs(asked.name.labels()), asks)
+        self.question(asked.name.labels(), asks)
     }
 
     /// `record`, behind the others of `section`, to be believed for `life`.

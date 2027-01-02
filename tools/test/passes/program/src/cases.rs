@@ -467,6 +467,9 @@ cases! {
     mdns_hears_questions_for_us: mdns::run(Comes::QuestionsForUs), 1_u16;
     mdns_hears_records: mdns::run(Comes::Records), 1_u16;
     mdns_hears_records_of_ours: mdns::run(Comes::RecordsOfOurs), 1_u16;
+    mdns_hears_records_of_our_kind: mdns::run(Comes::RecordsOfOurKind), 1_u16;
+    mdns_hears_records_made_alike: mdns::run(Comes::AlikeRecords), 1_u16;
+    mdns_hears_kinds_made_alike: mdns::run(Comes::AlikeKinds), 1_u16;
     mdns_hears_a_long_name: mdns::run(Comes::LongName), 1_u16;
     mdns_hears_far_names: mdns::run(Comes::FarNames), 1_u16;
     relayed_with_2_clients: run(Way::Relayed, 2), 1_u16;

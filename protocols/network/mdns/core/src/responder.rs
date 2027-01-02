@@ -6,6 +6,7 @@
 
 use core::cmp::Ordering;
 use core::mem::MaybeUninit;
+use core::ops::ControlFlow;
 
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_chance::Chance;
@@ -483,12 +484,28 @@ struct Names<const SERVICES: usize> {
     services: [KeptLabel; SERVICES],
 }
 
+/// The name of a service's kind, which is compared once, however many services are of it.
+enum KindSought<'n> {
+    Of(Sought<'n>),
+    /// That of a service before it.
+    AsBefore,
+}
+
+impl<'n> KindSought<'n> {
+    const fn name(&self) -> Option<&Sought<'n>> {
+        match self {
+            Self::Of(name) => Some(name),
+            Self::AsBefore => None,
+        }
+    }
+}
+
 /// Our names as those of a message are compared with them.
 struct AllSought<'n, const SERVICES: usize> {
     host: Sought<'n>,
     every_kind: Sought<'n>,
     services: [Sought<'n>; SERVICES],
-    kinds: [Sought<'n>; SERVICES],
+    kinds: [KindSought<'n>; SERVICES],
 }
 
 impl<const SERVICES: usize> AllSought<'_, SERVICES> {
@@ -500,13 +517,15 @@ impl<const SERVICES: usize> AllSought<'_, SERVICES> {
         if is(&self.every_kind) {
             return Some(Which::EveryKind);
         }
-        let of = |names: &[Sought<'_>; SERVICES]| {
-            Index::every()
-                .zip(names)
-                .find_map(|(at, name)| is(name).then_some(at))
-        };
-        let service = of(&self.services).map(Which::Service);
-        service.or_else(|| of(&self.kinds).map(Which::Kind))
+        for at in Index::every() {
+            if is(at.entry(&self.services)) {
+                return Some(Which::Service(at));
+            }
+            if at.entry(&self.kinds).name().is_some_and(&is) {
+                return Some(Which::Kind(at));
+            }
+        }
+        None
     }
 }
 
@@ -905,14 +924,19 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
             let Some(which) = sought.which(|name| told.is_of(name)) else {
                 continue;
             };
+            if !which.is_claimed() {
+                let lasts = |life| told.life >= life;
+                match self.sees_shared((&sought, which), &told, &mut told_for_us, lasts) {
+                    ControlFlow::Continue(()) => continue,
+                    ControlFlow::Break(()) => break,
+                }
+            }
             let Some(rest) = left.checked_sub(1) else {
-                break;
+                continue;
             };
             left = rest;
             let service = which.service();
-            if which.is_claimed()
-                && let Some(how) = self.loses(here, &names, service, &told)
-            {
+            if let Some(how) = self.loses(here, &names, service, &told) {
                 // Its name is another now, or its records are no answer: the rest of the message is of the one before.
                 lost = Some((service, how));
                 break;
@@ -968,11 +992,41 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
         }
     }
 
-    /// How many questions for our names one message has that somebody means, and how many records of them: as many as we have
-    /// records. The rest is not read, so that the dearest message costs less than a millisecond.
+    /// Mark those of our shared records that `told`, a record of the shared name `which`, says too, and for as long as `lasts`
+    /// wants. Many hosts have records of such a name, so each is read, by what the name in it comes to. One that comes to ours
+    /// and is another was made so, to have each such record compared in whole: then the message is read no further.
+    fn sees_shared(
+        &self,
+        (sought, which): (&AllSought<'_, SERVICES>, Which<SERVICES>),
+        told: &Told<'_>,
+        seen: &mut Each<Seen, SERVICES>,
+        lasts: impl Fn(Life) -> bool,
+    ) -> ControlFlow<()> {
+        for at in Index::every() {
+            let (id, name) = match which {
+                Which::EveryKind => (Id::Kind(at), at.entry(&sought.kinds).name()),
+                Which::Kind(_) => (Id::There(at), Some(at.entry(&sought.services))),
+                Which::Host | Which::Service(_) => return ControlFlow::Continue(()),
+            };
+            let Some(name) = name else { continue };
+            if seen.get(id) == Seen::Yes || !lasts(Life::OF_ANOTHER) || !told.comes_to(name) {
+                continue;
+            }
+            if !told.leads_to(name) {
+                return ControlFlow::Break(());
+            }
+            if self.is_of(id, which) && self.has(id) {
+                *seen.get_mut(id) = Seen::Yes;
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// How many questions for our names one message has that somebody means, and how many records of those that are ours alone:
+    /// as many as we have records. The rest of these is not read, so that the dearest message costs less than a millisecond.
     const MEANT: usize = SERVICES.saturating_mul(5).saturating_add(2);
 
-    /// Read a message that asks, its questions and its records each once, [`Self::MEANT`] of each for us.
+    /// Read a message that asks, its questions and its records each once.
     fn gather(
         &self,
         names: &Names<SERVICES>,
@@ -1019,8 +1073,16 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
             let Some(which) = sought.which(|name| told.is_of(name)) else {
                 continue;
             };
+            if !which.is_claimed() {
+                // SOURCE: RFC 6762, 7.1.
+                let lasts = |life| told.section == Section::Answers && told.life.is_half_of(life);
+                match self.sees_shared((&sought, which), &told, &mut all.known, lasts) {
+                    ControlFlow::Continue(()) => continue,
+                    ControlFlow::Break(()) => break,
+                }
+            }
             let Some(rest) = left.checked_sub(1) else {
-                break;
+                continue;
             };
             left = rest;
             match told.section {
@@ -1085,7 +1147,7 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
     /// Here one to him alone goes at once: what waits is a record for the group, and nothing is kept of who asked what.
     ///
     /// DEPARTURE: RFC 6762, 6.7, a MUST, has who asks from another port answered at his address. Here he is not where that is
-    /// of another network: whoever is on the link could have us send to any address.
+    /// of another network: whoever is on the link could have us send to any address. The owner's word, 2027-01-02.
     fn answers(
         &mut self,
         now: Instant,
@@ -1256,7 +1318,12 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
             every_kind: Sought::of(LocalName::EveryKind),
             services: Index::array().map(|at| Sought::of(self.name(names, Some(at)))),
             kinds: Index::array().map(|at: Index<SERVICES>| {
-                Sought::of(LocalName::Kind(at.entry(&self.found.services).kind))
+                let kind = LocalName::Kind(at.entry(&self.found.services).kind);
+                if self.found.is_first(at) {
+                    KindSought::Of(Sought::of(kind))
+                } else {
+                    KindSought::AsBefore
+                }
             }),
         }
     }

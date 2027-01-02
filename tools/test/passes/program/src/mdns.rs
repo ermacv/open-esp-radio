@@ -26,6 +26,12 @@ pub(crate) enum Comes {
     Records,
     /// As many records of our service's as there is room for.
     RecordsOfOurs,
+    /// As many records as there is room for of our kind, each of another's service.
+    RecordsOfOurKind,
+    /// As many whose services come to the number of ours, as somebody makes them who means harm.
+    AlikeRecords,
+    /// The same of the kinds that there are.
+    AlikeKinds,
     /// Names that lead through each other, one further with each.
     FarNames,
     /// Questions that all lead to one name of 250 octets, as many as are read.
@@ -91,6 +97,43 @@ fn octets(comes: Comes) -> Vec<u8> {
                 message.extend([0, 0, 0, 0, 0, 81, 0xC0, 12]);
             }
             counted(message, 6, count)
+        }
+        Comes::RecordsOfOurKind | Comes::AlikeRecords => {
+            let mut message = question(OURS);
+            let services: u8 = match comes {
+                // Another's label before our kind.
+                Comes::RecordsOfOurKind => {
+                    let at = message.len();
+                    message.extend([0xC0, 19, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, 9]);
+                    message.extend(b"\x06Lamp x\xC0\x13");
+                    u8::try_from(at + 12).unwrap()
+                }
+                // A name that comes to what ours does, and is another in its last label.
+                _ => {
+                    let at = message.len();
+                    message.extend([0, 0, 1, 0, 1, 0, 0, 0, 120, 0, 27]);
+                    message.extend(b"\x06Lamp c\x05_http\x04_tcp\x07cpci1o0\x00");
+                    u8::try_from(at + 11).unwrap()
+                }
+            };
+            let count = (LONGEST - message.len()) / 14;
+            for _ in 0..count {
+                message.extend([
+                    0xC0, 19, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, 2, 0xC0, services,
+                ]);
+            }
+            counted(message, 6, count + 1)
+        }
+        Comes::AlikeKinds => {
+            let mut message = question(b"\x09_services\x07_dns-sd\x04_udp\x05local\x00");
+            let at = u8::try_from(message.len() + 11).unwrap();
+            message.extend([0, 0, 1, 0, 1, 0, 0, 0, 120, 0, 20]);
+            message.extend(b"\x05_http\x04_tcp\x07avyuuad\x00");
+            let count = (LONGEST - message.len()) / 14;
+            for _ in 0..count {
+                message.extend([0xC0, 12, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, 2, 0xC0, at]);
+            }
+            counted(message, 6, count + 1)
         }
         Comes::LongName => {
             let mut name = Vec::new();
