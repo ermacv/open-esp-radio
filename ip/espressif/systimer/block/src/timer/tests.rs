@@ -3,9 +3,12 @@
 
 use std::vec::Vec;
 
-use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, Count, LatchStuck};
+use oer_ip_espressif_systimer_access_order::{
+    AlarmPart, AlarmTarget, Count, Forwarded, LatchStuck,
+};
 use oer_portable_machine_mmio::{At, Block, Instance, InterruptSource, SourceNumber, hook::Hooked};
 use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Probe, Read, Write, offset};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 
 use super::{Divisions, Interrupt0, Interrupt1, Interrupt2, Started, SystemTimer};
@@ -73,6 +76,9 @@ fn timer(log: &Log) -> SystemTimer<Hooked<'_, Log, Unit>, 16> {
 enum Step {
     /// The counter's latch is asked.
     Latch,
+    CounterHigh(u32),
+    CounterLow(u32),
+    CounterLoad,
     Mode(u8, PeriodMode, TimerUnitSel),
     High(u8, u32),
     Low(u8, u32),
@@ -110,6 +116,20 @@ fn told(log: &Log) -> Vec<Step> {
             CounterLatch,
             trigger_unit0_op_timer_unit0_update,
             Step::Latch
+        ),
+        |at| {
+            Step::CounterHigh(
+                part!(Group, at)
+                    .read_unit0_load_hi()
+                    .timer_unit0_load_hi()
+                    .get(),
+            )
+        },
+        |at| Step::CounterLow(part!(Group, at).read_unit0_load_lo().timer_unit0_load_lo()),
+        strobe!(
+            Group,
+            trigger_unit0_load_timer_unit0_load,
+            Step::CounterLoad
         ),
         mode!(0),
         mode!(1),
@@ -279,4 +299,33 @@ fn the_counter_strobes_its_update_alone() {
     assert!(counter.valid());
     counter.update();
     assert_eq!(told(&log).last(), Some(&Step::Latch));
+}
+
+/// The way forward is the counter's three words behind the start's, high, low and the strobe, and no other.
+#[test]
+fn the_counter_goes_forward_by_its_own_three_words() {
+    let start = stores(true, |timer| {
+        let _started = timer.start().expect("the latch is valid");
+    });
+    let moved = stores(true, |timer| {
+        let Started {
+            counter,
+            mut enables,
+            ..
+        } = timer.start().expect("the latch is valid");
+        // Sixteen steps a microsecond, over a counter that stands at zero.
+        let moved = enables.forward(&counter, Duration::from_micros((1 << 30) + 1));
+        assert_eq!(moved, Forwarded::Moved);
+        let still = enables.forward(&counter, Duration::from_micros(1));
+        assert_eq!(still, Forwarded::TooShort);
+    });
+    assert_eq!(moved[..start.len()], start);
+    assert_eq!(
+        moved[start.len()..],
+        [
+            Step::CounterHigh(4),
+            Step::CounterLow(16),
+            Step::CounterLoad
+        ]
+    );
 }

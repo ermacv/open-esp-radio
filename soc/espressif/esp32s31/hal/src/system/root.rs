@@ -886,11 +886,8 @@ pub struct RadioPower {
 
 impl RadioPower {
     /// [`RadioSupply::rest`](oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::rest).
-    pub fn rest(
-        &mut self,
-        active: &mut ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
-    ) {
-        self.supply.rest(active, &mut self.gating);
+    pub fn rest(&mut self) {
+        self.supply.rest(&mut self.gating);
     }
 }
 

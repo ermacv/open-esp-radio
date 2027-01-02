@@ -174,7 +174,6 @@ impl Owners {
                         lent.harts(supply, Harts::Crystal, timer);
                         lent.lp_fast(LpFastSource::RcFast, timer);
                     }
-                    lent.baseband_i2c(Power::On);
                     let (_, before) = lent.baseband_pll(timer);
                     kept.pll(before, None);
                     for turn in 0..sleep.times {
@@ -201,7 +200,6 @@ impl Owners {
                         let fed = turn % SLEEPS_PER_FEED == 0;
                         waited(timer, if fed { A_FEED } else { BETWEEN }).await;
                     }
-                    lent.baseband_i2c(Power::Off);
                     if deep {
                         lent.lp_fast(LpFastSource::Xtal, timer);
                         lent.harts(supply, Harts::Pll, timer);
@@ -244,13 +242,6 @@ struct Lent<'a> {
 /// Longer than the 3 microseconds that the vendor gives the switch of the LP system's fast clock.
 const LP_FAST_SWITCH: Duration = Duration::from_micros(5);
 
-/// The power of a part behind a wake.
-#[derive(Clone, Copy)]
-enum Power {
-    On,
-    Off,
-}
-
 /// What the harts run from.
 #[derive(Clone, Copy)]
 enum Harts {
@@ -290,17 +281,6 @@ impl Lent<'_> {
         if there.is_err() {
             starve(timer);
         }
-    }
-
-    /// The baseband's analog I2C in the PMU's active state, to which a wake returns. The start leaves it off, for no
-    /// radio runs; without it the 480 MHz PLL does not calibrate behind a sleep.
-    ///
-    /// SOURCE: HW_S31_DEEP_SLEEP_WAKES_20270102.
-    fn baseband_i2c(&mut self, power: Power) {
-        let mut word = self.parts.radio_phy.pmu_active_ck_power.lent();
-        word.modify_hp_active_hp_ck_power(|w| {
-            w.assign_hp_active_xpd_bb_i2c(matches!(power, Power::On));
-        });
     }
 
     /// The LP system's fast clock from `source`: a sleep that switches the crystal off needs another under the power

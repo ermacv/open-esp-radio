@@ -137,13 +137,13 @@ impl Run {
             .collect()
     }
 
-    /// The bring-up's first five writes are the PMU's active state: the system
+    /// The bring-up's first six writes are the PMU's active state: the analog I²C's power, the system
     /// clock's gate, the C channel and the bias on, then the supplies, the harts' and
     /// the LP system's: the vendor's code 26, driving regulators that are on. What it
     /// writes after them.
     fn after_the_active_state(&self) -> Vec<Access> {
         let writes = self.writes();
-        let Some((state, rest)) = writes.split_first_chunk::<5>() else {
+        let Some((state, rest)) = writes.split_first_chunk::<6>() else {
             panic!("the active state is written");
         };
         assert!(state.iter().all(|write| write.region == PMU));
@@ -152,6 +152,11 @@ impl Run {
         let stored = |by: fn(&Probe) -> bool| {
             assert_eq!(state.iter().find_map(|write| write.by(by)), Some(true));
         };
+        stored(|at| {
+            Active::new(Block::hooked(at))
+                .read_hp_active_hp_ck_power()
+                .hp_active_xpd_bb_i2c()
+        });
         stored(|at| {
             Active::new(Block::hooked(at))
                 .read_hp_active_sysclk()

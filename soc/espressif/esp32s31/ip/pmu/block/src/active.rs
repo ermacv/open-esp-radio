@@ -11,10 +11,10 @@
 //!
 //! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), and a program's while its radio
 //!   is at rest (the HAL's `RunningClocks::harts`), which
-//!   sets the state's three words, keeps the PLLs it runs on powered and puts the
-//!   radio's bit at rest;
+//!   sets the state's words, the analog I²C's power among them, and keeps the PLLs it
+//!   runs on powered;
 //! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
-//!   powers the front end and its baseband's analog I²C.
+//!   powers the front end.
 //!
 //! So the radio cannot change the PLLs' power: its stage has no operation
 //! that reaches their fields.
@@ -46,7 +46,7 @@ use oer_soc_espressif_esp32s31_pac::{
 #[cfg(test)]
 mod tests;
 
-/// The bootstrap's stage: the state's three words and the PLLs' power.
+/// The bootstrap's stage: the state's words and the PLLs' power.
 #[derive(Debug)]
 pub enum Plls {}
 
@@ -112,13 +112,6 @@ impl<S, P: Placement> ActivePower<S, P> {
     pub fn record_word(&self) -> u32 {
         self.part.read_hp_active_hp_ck_power().record_word()
     }
-
-    /// Clear the baseband's analog-I²C power; every other bit of the word as read.
-    fn set_baseband_i2c_off(&mut self) {
-        self.part.modify_hp_active_hp_ck_power(|w| {
-            w.clear_hp_active_xpd_bb_i2c();
-        });
-    }
 }
 
 #[cfg(test)]
@@ -163,9 +156,13 @@ impl<P: Placement> ActivePower<Plls, P> {
 }
 
 impl<P: Placement> ActivePower<Plls, P> {
-    /// Set the active state's system clock, system control and bias as the vendor's
-    /// `pmu_init` does, each word whole with one store, in its order: the clock's gate
-    /// open, the C channel on, the bias powered, and every other field zero.
+    /// Set the active state's analog I²C, system clock, system control and bias as the vendor's
+    /// `pmu_init` does, each word with one store, in its order: the analog I²C powered, not isolated and not
+    /// in retention, the clock's gate open, the C channel on, the bias powered, and every other field but the
+    /// PLLs' and the front end's zero.
+    ///
+    /// The analog I²C's power (`HP_ACTIVE_XPD_BB_I2C`) is named for the baseband and stays on for the program's
+    /// life, with a radio or none: nobody clears it. The 480 MHz PLL does not calibrate behind a sleep without it.
     ///
     /// Written whatever stands there: a reset of the core keeps the PMU's words.
     /// Awake, the clock's gate already reads open in `CLK_STATE0` with this word at
@@ -174,8 +171,13 @@ impl<P: Placement> ActivePower<Plls, P> {
     /// bootstrap's end makes ([`RadioSupply::rest`](crate::RadioSupply::rest)), as in `pmu_init`.
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_ACTIVE_STATE; HW_S31_WARM_RESETS_PMU_20261128
-    /// (the PMU's words are kept).
+    /// (the PMU's words are kept); HW_S31_DEEP_SLEEP_WAKES_20270102 (the analog I²C's power).
     pub fn set_state(&mut self) {
+        self.part.modify_hp_active_hp_ck_power(|w| {
+            w.set_hp_active_xpd_bb_i2c()
+                .clear_hp_active_i2c_iso_en()
+                .clear_hp_active_i2c_retention();
+        });
         self.part.modify_hp_active_sysclk(|w| {
             w.clear_hp_active_dig_sys_clk_no_div()
                 .set_hp_active_icg_sys_clock_en()
@@ -198,14 +200,6 @@ impl<P: Placement> ActivePower<Plls, P> {
                 .set_hp_active_pd_cur(PowerDown::Powered)
                 .clear_sleep();
         });
-    }
-
-    /// Put the radio's one power bit of the word, the baseband's analog I²C, at its
-    /// power-on value, off: what a reset kept of the program before
-    /// (`HW_S31_WARM_RESETS_PMU_20261128`). The PLLs' power stands. Switching it on is
-    /// the radio's stage's alone.
-    pub fn rest_baseband_i2c(&mut self) {
-        self.set_baseband_i2c_off();
     }
 
     /// Keep the CPU PLL and its analog-I²C interface powered in the active
@@ -298,30 +292,14 @@ impl<P: Placement> ActivePower<Radio, P> {
     /// the word as read.
     ///
     /// SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4, S31_PMU_HEADERS.
+    // REDUNDANT: the store of bit 22, the analog I²C's power, which every start of ours has set
+    // ([`ActivePower::set_state`]) and nobody clears. Not known: what state the ROM expects before
+    // it; it stays as a part of its one store.
     pub fn enable_frontend_baseband_power(&mut self) {
         self.part.modify_hp_active_hp_ck_power(|w| {
             // SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4; observed configuration image.
             w.set_bits_0_3_opaque(U32::constant::<0xf>());
             w.set_hp_active_xpd_bb_i2c();
         });
-    }
-
-    /// Take the baseband's analog-I²C power down
-    /// (`HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`, bit 22), the one field
-    /// of [`Self::enable_frontend_baseband_power`] that holds power; every
-    /// other bit of the word as read. The PHY's take-down's, among its own
-    /// fields. Clear at power-on, set from the first registration on.
-    ///
-    /// SOURCE: S31_PMU_HEADERS; HW_S31_RADIO_POWER_ON_WORDS_20261128 (the
-    /// word's power-on image `0x44000000`, the bit clear).
-    pub fn disable_frontend_baseband_i2c_power(&mut self) {
-        self.set_baseband_i2c_off();
-    }
-
-    /// Whether the baseband's analog-I²C power is on. Writes nothing.
-    pub fn frontend_baseband_i2c_powered(&self) -> bool {
-        self.part
-            .read_hp_active_hp_ck_power()
-            .hp_active_xpd_bb_i2c()
     }
 }
