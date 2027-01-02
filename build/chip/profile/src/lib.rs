@@ -202,10 +202,10 @@ impl Profile {
         format!("oer-soc-espressif-{}-bootstrap", self.facts.id)
     }
 
-    /// The chip's own stack policy (`soc/<vendor>/<id>/facts/stack.toml`), relative
+    /// The chip's own stack policy (`soc/<vendor>/<id>/decisions/stack.toml`), relative
     /// to the root: the move limit and reserves of every image of the chip.
     pub fn stack_policy(&self) -> PathBuf {
-        platform_dir(&self.facts.id).join("stack.toml")
+        PathBuf::from(oer_build_chip_facts::stack_policy(&self.facts.id))
     }
 
     /// The input sections the chip's staged boot zeroes, comma separated,
@@ -246,16 +246,16 @@ pub fn supported(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// The parts of every chip directory the LAB service reads: its facts (the
-/// family's layers among them), its register model and the vendor SDK's
+/// The parts of every chip directory the LAB service reads: its facts and our
+/// decisions beside them (the family's layers among them), its register model and the vendor SDK's
 /// second stage (where the boot stage word lies).
-const SERVICE_PARTS: [&str; 3] = ["facts", "registers", "vendor/esp-idf"];
+const SERVICE_PARTS: [&str; 4] = ["facts", "decisions", "registers", "vendor/esp-idf"];
 
 /// Where the units lie, each in its vendor's directory: `<vendor>/<unit>`.
 const UNITS: &str = "ip";
 
 /// The files below `root` the LAB service reads, relative to `root` and
-/// sorted: every file of each `soc/<vendor>/<dir>/facts`, `soc/<vendor>/<dir>/registers`
+/// sorted: every file of each `soc/<vendor>/<dir>/facts`, `decisions`, `registers`
 /// and `soc/<vendor>/<dir>/vendor/esp-idf`, and of the `facts/` of each unit,
 /// one a chip's layers name ([`Facts::devices`]) and one its registers do
 /// (`ip/<vendor>/<unit>/facts`), whose types the register model reads.
@@ -454,6 +454,11 @@ mod tests {
         let read: Vec<PathBuf> = inputs.into_digests().into_keys().collect();
         let mut expected: Vec<PathBuf> = [
             "soc/espressif/family/facts/layers/family.toml",
+            "soc/espressif/family/decisions/layers/boot.toml",
+            "soc/espressif/family/decisions/layers/interrupts.toml",
+            "soc/espressif/family/decisions/layers/link.toml",
+            "soc/espressif/esp32s31/decisions/layers/boot.toml",
+            "soc/espressif/esp32s31/decisions/layers/memory.toml",
             "soc/espressif/esp32s31/facts/chip.toml",
             "soc/espressif/esp32s31/facts/rom-rev0.toml",
             "soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml",
@@ -476,7 +481,7 @@ mod tests {
             .unwrap();
         assert!(contract.isr_stack_guard_bytes.is_empty());
         let policy: crate::policy::StackPolicy = toml::from_str(include_str!(
-            "../../../../soc/espressif/esp32s31/facts/stack.toml"
+            "../../../../soc/espressif/esp32s31/decisions/stack.toml"
         ))
         .unwrap();
         policy.validate().unwrap();

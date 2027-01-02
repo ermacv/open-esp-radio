@@ -10,12 +10,28 @@ tools load.
 
 | Layer | File | Holds |
 | --- | --- | --- |
-| family | `soc/espressif/family/facts/layers/family.toml` | the boot flow, the CLIC's lines and levels, the interrupt-table layout and symbols, the placement contract, the staged boot's host contract (MMU page, image headers, probe page), the reachability report's observed functions |
-| chip | `soc/<vendor>/<id>/facts/chip.toml` | the bare-metal Rust target of its firmware (`rust-target`), the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, address map (internal SRAM, flash window, retained memory) with each region's attributes, harts, core start, reset cause |
-| ROM | `soc/<vendor>/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, what it uses of the internal SRAM (`[rom] sram`), where it keeps the program counter each hart had at its last reset (`[rom] stood`, a word a hart, absent where it keeps none) and how it loads the first image as the first-stage loader (`[rom.boot]`: the flash offset and read mode of the first image, its header, how the chip starts an image written through its download mode) |
+| family | `soc/espressif/family/facts/layers/family.toml` | the CLIC's lines, its control bits and the alignments of its vectors, the MMU's page and the image headers that the staged boot meets, the PMA's registers |
+| chip | `soc/<vendor>/<id>/facts/chip.toml` | the bare-metal Rust target of its firmware (`rust-target`), the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, address map (internal SRAM, flash window, retained memory) with each region's attributes, the windows beside it (`[windows]`), harts, reset cause |
+| ROM | `soc/<vendor>/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, what it uses of the internal SRAM (`[rom] sram`), where it keeps the program counter each hart had at its last reset (`[rom] stood`, a word a hart, absent where it keeps none) and how it loads the first image as the first-stage loader (`[rom.boot]`: the flash offset of the first image, its header, how the chip starts an image written through its download mode) |
 | part | `soc/<vendor>/<id>/facts/parts/<part>.toml` | the part of the chip, by its ordering code (`[part] name`): what its package holds beside the SoC, its PSRAM (`[[part.devices]]`) |
 | module | `soc/<vendor>/<id>/facts/modules/<module>.toml` | the module that carries the part: its flash (`[[module.devices]]`), its antenna's gain (`[module.antenna]`) |
 | board | `soc/<vendor>/<id>/facts/boards/<board>.toml` | the board that carries the module, and the devices it fits beside it (`[[board.devices]]`) |
+
+What we decided, and no source could say, lies in files of its own, for the
+family and for a chip, each a layer without parents:
+
+| File | Holds |
+| --- | --- |
+| `soc/espressif/family/decisions/layers/boot.toml` | the boot flow, the bootstrap's entries and the page it probes, the stage-two header |
+| `…/family/decisions/layers/interrupts.toml` | the interrupt table's layout and symbols, the bits of a line's control that are its level |
+| `…/family/decisions/layers/link.toml` | the sections of both images and their links, the placement contract, the reachability report's observed functions |
+| `soc/<vendor>/<id>/decisions/layers/boot.toml` | the source of the fast low-power clock, the read mode of the first image, the span of the flash's tuning, how a secondary hart is started |
+| `…/<id>/decisions/layers/memory.toml` | the regions of the task stacks and of the standard sections by default, the chain of memory attributes (`[pma-chain]`) |
+| `…/<id>/decisions/stack.toml` | the stack policy, which is no layer (`oer-build-chip-profile`) |
+
+They resolve beside the facts into the same table: a key is a fact or a
+decision, and one that both set is refused. A table may have rows of both
+(`[interrupts]`, `[staged]`, `[memory]`, `[rom.boot]`).
 
 A device beside the SoC has one form at every layer, an entry of its
 layer's `devices`: its `role` (`psram`, `flash`), its unit (`device`, the

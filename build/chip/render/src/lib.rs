@@ -356,7 +356,7 @@ impl StagedLayout {
         let (facts, mut files) = oer_build_chip_facts::tracked::facts(id)?;
         let (stage, stage_file) = oer_build_chip_boot_chain::tracked::second_stage(id)?;
         files.push(stage_file);
-        let policy = format!("{}/stack.toml", oer_build_chip_facts::platform_dir(id));
+        let policy = oer_build_chip_facts::stack_policy(id);
         let text = oer_build_chip_facts::tracked::text(&policy)
             .ok_or_else(|| format!("{policy} is not tracked"))?;
         let layout = Self::of(

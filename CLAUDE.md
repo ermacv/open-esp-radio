@@ -549,7 +549,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   <dir>`, and for a unit `cargo registers unit --path ip/<vendor>/<unit>
   --print <dir>`, write them into a directory for a review to diff; the printed
   PAC is 18 MB, so it is grepped, never read whole. The family's link rows
-  (`[link]` of `soc/espressif/family/facts/layers/family.toml`) are the one source of
+  (`[link]` of `soc/espressif/family/decisions/layers/link.toml`) are the one source of
   every input section name the code writes but two, each its own macro's:
   `#[hot]`'s, which is `oer-portable-memory-hot`'s, and that of the text of a
   line, which is `oer-protocols-host-link-line`'s. What a tool extracts from a vendor's files lies

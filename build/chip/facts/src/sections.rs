@@ -698,8 +698,8 @@ pub fn check(sections: &[Section]) -> Result<()> {
 /// The family layer's spans and link rows, which every chip shares: what a
 /// build that names no chip (the layout crate's) generates from.
 pub fn family() -> Result<Layout> {
-    const FAMILY: &str = "soc/espressif/family/facts/layers/family.toml";
-    let text = crate::tracked::text(FAMILY).ok_or("the family layer is tracked")?;
+    const FAMILY: &str = crate::LINK_ROWS;
+    let text = crate::tracked::text(FAMILY).ok_or("the link's rows are tracked")?;
     let mut table: Table = toml::from_str(text).map_err(|error| format!("{FAMILY}: {error}"))?;
     let sections = table
         .remove("sections")

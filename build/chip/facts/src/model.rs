@@ -186,11 +186,11 @@ impl PmaAccess {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     untagged,
-    expecting = "a PMA range names either a `region` or its `start`, `end`, `access` and `cached`"
+    expecting = "a PMA range names either a `region` or a `window` with its `access` and `cached`"
 )]
 pub enum PmaRange {
     Region(PmaRegion),
-    Bounds(PmaBounds),
+    Window(PmaGrant),
 }
 
 /// A PMA range of a `[memory]` region by name, with its bounds and
@@ -232,15 +232,22 @@ impl core::fmt::Display for MemoryPlace {
     }
 }
 
-/// A PMA range of explicit bounds, access and cacheability.
+/// A PMA range of a `[windows]` row by name, with what the hart is given there.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct PmaBounds {
-    pub name: String,
-    pub start: u32,
-    pub end: u32,
+pub struct PmaGrant {
+    pub window: String,
     pub access: PmaAccess,
     pub cached: bool,
+}
+
+/// A `[windows]` row: a part of the address space beside the memory map's
+/// regions, `end` exclusive.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Window {
+    pub start: u32,
+    pub end: u32,
 }
 
 impl PmaRange {
@@ -248,7 +255,7 @@ impl PmaRange {
     pub fn name(&self) -> &str {
         match self {
             Self::Region(range) => &range.name,
-            Self::Bounds(range) => &range.name,
+            Self::Window(range) => &range.window,
         }
     }
 }

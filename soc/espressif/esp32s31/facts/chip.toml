@@ -1,5 +1,5 @@
 # The chip layer of the ESP32-S31's facts: what host tools cannot derive from
-# the chip id. It extends the Espressif family; its
+# the chip id. What we decided for it lies in ../decisions. It extends the Espressif family; its
 # ROM layer (rom-<revision>.toml), part, module and board (parts/,
 # modules/, boards/) extend it. Paths follow the id by
 # convention, such as registers/<id>.
@@ -53,13 +53,6 @@ vendor-extensions = ["xesploop"]
 misaligned-access = "fast"
 revisions = ["rev0"]
 
-# Current startup policy: keep the XTAL frequency used after the bootloader.
-# SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7
-# components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:968-1000
-# (supported RTC_FAST sources); components/soc/esp32s31/include/soc/clk_tree_defs.h:108
-# (XTAL default). RC_FAST needs a separate power/readiness policy.
-lp-fast-source = "xtal"
-
 # What the chip has: its radio bands, Bluetooth modes, IEEE 802.15.4 and
 # cores. Differences of address or layout belong in the register model.
 [properties]
@@ -100,16 +93,6 @@ psram-window = { origin = 0x50000000, length = 0x04000000 }
 # SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/ld/esp32s31/memory.ld.in`
 # (lp_reserved_seg at 0x2E008000 - RESERVE_RTC_MEM).
 retained = { origin = 0x2e000000, length = 0x8000 }
-# The region a hart's task stack lies in where the image names none for it
-# (`[package.metadata.open-radio.harts.<hart>] stack = { region = … }`): `psram`
-# (after the runtime's payload, before its `.bss`) or `sram` (after the DMA
-# memory, above the interrupt stacks). The linker script places it there.
-stacks = "psram"
-# The region each of the runtime's standard sections lies in as the program runs, where the
-# image names none for it (`[package.metadata.open-radio.sections]`): no section is
-# bound to a memory by its name.
-sections = { text = "psram", rodata = "psram", data = "psram", bss = "psram" }
-
 # What each region is. The internal SRAM is instruction and data RAM at one
 # address and the radio's DMA window; LP RAM is executable and outside that
 # window; flash and PSRAM are reached through the cache, PSRAM outside the
@@ -135,11 +118,6 @@ sram = { access = "rwx", kind = "dma", cached = false }
 retained = { access = "rwx", kind = "retained", cached = false }
 flash-xip = { access = "rx", kind = "mapped", cached = true }
 psram = { access = "rwx", kind = "mapped", cached = true }
-
-# The bootstrap's `Flash::tune_120mhz` needs at least fifteen distinct 4-KiB
-# XIP pages.
-[staged]
-flash-tuning-reference-bytes = 0x1_0000
 
 # The chip's harts; the family states the rest of the interrupt contract (the
 # interrupt stacks' guards are the stack policy's, `stack.toml`).
@@ -177,15 +155,6 @@ debug-trigger-octets = 256
 # HW_S31_LOCKUP_RECORD_20261224.
 exception-frames = 1
 
-# A secondary hart starts only through the image's declared hart set and the
-# runtime root's one-shot launch permit: the HAL's `Cores::start_secondary`
-# releases it into the runtime's generated `_runtime_start_h<N>`. An image
-# that links either declares that hart (`[package.metadata.open-radio] harts`)
-# and proves its stack policy; any other image links neither.
-[core-start]
-ipc = []
-starters = ["*Cores*::start*", "_runtime_start_h*"]
-
 # The core beside the harts: a processor of its own, not one of `harts`. It has no
 # cache, no float and no machine timer, runs up to 40 MHz from the LP fast clock, and
 # no reset of the harts' system resets it (HW_S31_LP_CORE_RESETS_20261224), so the
@@ -204,47 +173,22 @@ memory = "retained"
 interrupts = [3, 7, 11, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
 mhartid = 0
 
-# The PMA chain every hart's entry programs before it leaves SRAM: the
-# bootstrap's entry on the boot hart, each secondary hart's generated entry
-# on its own. The rev0 ROM hands each hart NAPOT PMA entries (hart 1 four:
-# LP RAM RW, ROM RX, SRAM RWX, 0x40000000 + 512 MiB RX) and no writable
-# PSRAM entry, so PSRAM data cannot be written (SOURCE:
-# HW_S31_HART1_ENTRY_20261031; ROM_REV0_PMA_ENTRIES_20261220 for the boot
-# hart's entries 12..15; ESP-IDF fff9895c
-# `components/esp_hw_support/port/esp32s31/cpu_region_protect.c`: "without
-# setting this, psram cannot be reached"). An entry disables every entry,
-# then programs this ascending top-of-range chain, each gap between two
-# ranges and what lies above the last one an enabled entry without access, as
-# ESP-IDF's invalid regions are. Above the PSRAM lie the flash's and the PSRAM's
-# windows past the data cache, which nothing of ours uses.
-# The row of the flash's window is the whole window here; the bootstrap has it up to its image's end
-# alone, and the program nothing of it unless a probe asks (`oer_build_chip_facts::Pma`).
-# A `region` names a `[memory]` region and takes its bounds and attributes
-# (`internal-sram` the whole internal SRAM, with `sram`'s attributes); a
-# range without one states its bounds, access and cacheability.
-[pma-chain]
-ranges = [
-    # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:208-209`
-    # (`SOC_CPU_SUBSYSTEM_LOW 0x10000000`..`SOC_CPU_SUBSYSTEM_HIGH 0x20000000`:
-    # debug mode code and the hart's CLIC) and `cpu_region_protect.c:165-179`
-    # (the application grants this window RWX). Hart 1 reaches its own CLIC here;
-    # stand run 20261031T183441Z faulted with mtval 0x10800000 without it.
-    { name = "cpu-subsystem", start = 0x10000000, end = 0x20000000, access = "rwx", cached = false },
-    # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:193-201`
-    # (`SOC_PERIPHERAL_LOW 0x20100000`..`SOC_PERIPHERAL_HIGH 0x2E000000`, the
-    # on-chip peripherals, the CPU peripherals and the debug space). The
-    # entry's fatal path reaches the core-control words through it.
-    { name = "peripherals", start = 0x20100000, end = 0x2e000000, access = "rw", cached = false },
-    { name = "lp-ram", region = "retained" },
-    { name = "internal-sram", region = "internal-sram" },
-    # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:147-150`
-    # (`SOC_IROM_MASK_LOW 0x2F800000`..`SOC_IROM_MASK_HIGH 0x2F850000`).
-    # The ROM's code: the image checks fail a root whose walk reaches it
-    # (`Facts::rom_code`).
-    { name = "rom", start = 0x2f800000, end = 0x2f850000, access = "rx", cached = false },
-    { name = "flash", region = "flash-xip" },
-    { name = "psram", region = "psram" },
-]
+# The windows of the address space beside the memory map's regions. What a hart is
+# given in each is a decision (../decisions/layers/memory.toml, `[pma-chain]`).
+[windows]
+# SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:208-209`
+# (`SOC_CPU_SUBSYSTEM_LOW 0x10000000`..`SOC_CPU_SUBSYSTEM_HIGH 0x20000000`:
+# debug mode code and the hart's CLIC) and `cpu_region_protect.c:165-179`
+# (the vendor's application grants it RWX).
+cpu-subsystem = { start = 0x10000000, end = 0x20000000 }
+# SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:193-201`
+# (`SOC_PERIPHERAL_LOW 0x20100000`..`SOC_PERIPHERAL_HIGH 0x2E000000`, the
+# on-chip peripherals, the CPU peripherals and the debug space).
+peripherals = { start = 0x20100000, end = 0x2e000000 }
+# SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:147-150`
+# (`SOC_IROM_MASK_LOW 0x2F800000`..`SOC_IROM_MASK_HIGH 0x2F850000`).
+# The mask ROM's code.
+rom = { start = 0x2f800000, end = 0x2f850000 }
 
 # Where a hart keeps the instructions of the accesses that the bus refused: registers of its
 # implementer's own, by their numbers. A hart goes on behind a load or a store, so `mepc` is of a

@@ -360,7 +360,7 @@ mod tests {
         let fs = oer_host_os_files::Memory::new();
         fs.put(
             &root.join(profile.stack_policy()),
-            include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
+            include_bytes!("../../../../soc/espressif/esp32s31/decisions/stack.toml"),
         )
         .unwrap();
         let metadata = serde_json::json!({"packages": [
