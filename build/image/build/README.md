@@ -388,8 +388,9 @@ within the code, so the section may be a hundred octets above what was asked, an
 the octets of the last link. That report also has the share of what runs that has a place, every function that the image
 does not show, and the cases of the role that the image has no room for, with what ran in their place.
 
-The build stops where the role has no such program, where its runner fails, and where less than 90 % of the octets that
-run have a place: the program and the image have then grown apart. A probe plays no role and is refused the key.
+The build stops where the role has no such program, where its runner fails, and where of no case of the role 90 % of the
+octets that run have a place: the program and the image have then grown apart. An image that leaves out a part of the role,
+TCP for one, shows its other cases whole. The report has the share of each case. A probe plays no role and is refused the key.
 
 ## Boot chain
 

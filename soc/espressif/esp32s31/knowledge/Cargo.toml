@@ -6,15 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "ESP32-S31 chip knowledge: hardware-free tables, transmit-power levels and the memory map's MMU windows"
+description = "What is known of the ESP32-S31's Bluetooth LE and IEEE 802.15.4 that no code reads: transmit-power levels and the receive sensitivity"
 
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
-oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
-
-[build-dependencies]
-oer-build-chip-facts = { path = "../../../../build/chip/facts" }
-oer-build-chip-render = { path = "../../../../build/chip/render" }
 
 [lints]
 workspace = true

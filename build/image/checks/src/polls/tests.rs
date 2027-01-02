@@ -97,6 +97,8 @@ fn a_wait_on_a_cached_a_stack_s_or_an_unread_word_is_refused_and_an_update_is_no
     for (reads, ends, lawful) in [
         (cached(), Ends::Waits, false),
         (cached(), Ends::Counts, false),
+        (cached(), Ends::CountsTo(FEW), true),
+        (cached(), Ends::CountsTo(FEW + 1), false),
         (cached(), Ends::Settles, true),
         (uncached(), Ends::Waits, true),
         (uncached(), Ends::Counts, true),
@@ -107,6 +109,7 @@ fn a_wait_on_a_cached_a_stack_s_or_an_unread_word_is_refused_and_an_update_is_no
         (Reads::Unread, Ends::Waits, false),
         (Reads::Unread, Ends::Counts, true),
         (Reads::Unread, Ends::Settles, true),
+        (Reads::Unread, Ends::CountsTo(FEW + 1), true),
     ] {
         let polls = of(poll("app::wait", reads, ends));
         assert_eq!(held(&polls, &[]).is_ok(), lawful, "{polls:?}");

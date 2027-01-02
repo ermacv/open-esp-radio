@@ -5,6 +5,7 @@ use oer_portable_time_values::Instant;
 use crate::block::Pool;
 use crate::dhcp::server::Serves;
 use crate::dns::Looks;
+use crate::groups::Hears;
 use crate::places::Protection;
 use crate::serial::Serial;
 use crate::tcp::table::{Streams, Which};
@@ -26,7 +27,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// `grant`'s frame cannot go, since it fits no buffer or no link reaches its station:
     /// its work ends, a datagram as `outcome`, and nothing offers it again. As a commit, this end moves
@@ -73,6 +75,7 @@ impl<
                 }
             }
             Work::Echo { serial, .. } => self.end_echo(serial, pool),
+            Work::Membership { serial } => self.groups.went(now, serial, &mut self.serial),
             Work::Question { serial, .. } => {
                 self.names.refused(now, serial);
                 self.names_go_on(now);
@@ -172,6 +175,10 @@ impl<
                 if let Some(server) = self.address.server_mut() {
                     server.went(now, serial);
                 }
+            }
+            Work::Membership { serial } => {
+                self.identification = self.identification.wrapping_add(1);
+                self.groups.went(now, serial, &mut self.serial);
             }
             Work::Echo { serial, .. } => {
                 self.identification = self.identification.wrapping_add(1);

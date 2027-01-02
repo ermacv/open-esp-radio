@@ -20,8 +20,7 @@
 extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
-use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
+use oer_portable_values_bounded::{SignMagnitude, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{instances, pvt::PvtLoop};
 
 #[cfg(test)]
@@ -76,17 +75,17 @@ pub struct LoopDistance {
 }
 
 impl LoopDistance {
-    /// The loop's distance for a chip whose maker measured `measured`: eight codes less,
+    /// The loop's distance for a chip whose maker measured that the LP system's code lies `measured` codes from the harts': eight codes less,
     /// and no further than minus fifteen, the most that the commands' four bits carry.
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`get_lp_hp_gap`).
-    pub const fn of(measured: CodeDistance) -> Self {
-        let codes = measured.codes().saturating_sub(8);
+    pub const fn of(measured: SignMagnitude<4>) -> Self {
+        let codes = measured.value().saturating_sub(8);
         let codes = if codes < -15 { -15 } else { codes };
         Self {
             negative: codes < 0,
             // At most 15 either way: all of it lies in the field.
-            codes: U32::field::<0>(codes.unsigned_abs() as u32),
+            codes: U32::field::<0>(codes.unsigned_abs()),
         }
     }
 }

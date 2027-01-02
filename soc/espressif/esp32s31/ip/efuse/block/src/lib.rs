@@ -11,15 +11,17 @@
 extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
-use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_knowledge::{bias::BiasCode, supply::CodeDistance};
+use oer_portable_values_bounded::{SignMagnitude, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{
     efuse::{CoreFuses, Efuse, SupplyFuses},
     instances,
 };
 
+mod bias;
 #[cfg(test)]
 mod tests;
+
+pub use bias::BiasCode;
 
 /// The eFuse controller's read words of the factory address.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -98,13 +100,13 @@ impl<P: Placement> CoreFuseRegisters<P> {
         Self(part)
     }
 
-    /// The distance between the two regulators' codes as the chip's maker measured it, or
+    /// How far the LP system's regulator code lies from the harts', in codes, as the chip's maker measured it, or
     /// none: the calibration block of a chip that nobody calibrated has version 0.0.
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`get_lp_hp_gap`, `efuse_hal_blk_version`: a
     /// version of 1 or more has it; bit 4 of the field is the sign);
     /// HW_S31_SUPPLY_FUSES_20261224 (s31-a has version 0.0, s31-b and s31-c 0.1).
-    pub fn code_distance(&self) -> Option<CodeDistance> {
+    pub fn code_distance(&self) -> Option<SignMagnitude<4>> {
         let version = self.0.read_rd_mac_sys3();
         if version.blk_version_major().get() == 0 && version.blk_version_minor().get() == 0 {
             return None;
@@ -115,9 +117,9 @@ impl<P: Placement> CoreFuseRegisters<P> {
             .lp_hp_dbias_vol_gap()
             .split::<4, 1>();
         Some(if sign.get() == 0 {
-            CodeDistance::Plus(codes)
+            SignMagnitude::Plus(codes)
         } else {
-            CodeDistance::Minus(codes)
+            SignMagnitude::Minus(codes)
         })
     }
 

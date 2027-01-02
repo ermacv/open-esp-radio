@@ -8,6 +8,7 @@ mod disturbed;
 mod ear;
 mod he;
 mod he_bounds;
+mod naps;
 mod queue_octet;
 mod rates;
 
@@ -265,6 +266,7 @@ fn main() -> oer_hil_host_harness::Main {
             he::CASES,
             he_bounds::CASES,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
+            naps::CASES,
         ],
     )
 }

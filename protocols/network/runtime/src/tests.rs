@@ -2681,6 +2681,7 @@ fn a_cancelled_run_keeps_what_the_port_took() {
 mod arbiter;
 mod copies;
 mod ends;
+mod groups;
 mod lending;
 mod local;
 mod names;

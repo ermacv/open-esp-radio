@@ -19,20 +19,20 @@ pub(crate) fn read(
     let memory = memories.read();
     Clocks {
         open: [
-            word.reg_crypto_sys_clk_en(),
-            word.reg_crypto_sec_clk_en(),
+            matches!(word.reg_crypto_sys_clk_en(), ClockGate::Enabled),
+            matches!(word.reg_crypto_sec_clk_en(), ClockGate::Enabled),
             matches!(word.reg_crypto_aes_clk_en(), ClockGate::Enabled),
-            word.reg_crypto_ds_clk_en(),
+            matches!(word.reg_crypto_ds_clk_en(), ClockGate::Enabled),
             matches!(word.reg_crypto_ecc_clk_en(), ClockGate::Enabled),
-            word.reg_crypto_ecdsa_clk_en(),
+            matches!(word.reg_crypto_ecdsa_clk_en(), ClockGate::Enabled),
         ],
         reset: [
-            word.reg_crypto_rst_en(),
-            word.reg_crypto_sec_rst_en(),
+            matches!(word.reg_crypto_rst_en(), Reset::Asserted),
+            matches!(word.reg_crypto_sec_rst_en(), Reset::Asserted),
             matches!(word.reg_crypto_aes_rst_en(), Reset::Asserted),
-            word.reg_crypto_ds_rst_en(),
+            matches!(word.reg_crypto_ds_rst_en(), Reset::Asserted),
             matches!(word.reg_crypto_ecc_rst_en(), Reset::Asserted),
-            word.reg_crypto_ecdsa_rst_en(),
+            matches!(word.reg_crypto_ecdsa_rst_en(), Reset::Asserted),
         ],
         source: word.reg_crypto_clk_src_sel().bits().get().to_le_bytes()[0],
         level: Level {

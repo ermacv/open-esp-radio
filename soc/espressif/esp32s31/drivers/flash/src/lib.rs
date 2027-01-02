@@ -56,7 +56,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ClockGate, Divider, FlashClock, FlashClockSource, FlashControllerClock,
 };
-use oer_soc_espressif_esp32s31_knowledge::{devices::FLASH_BOOT_MODE, memory::MMU_PAGE_BYTES};
+use oer_soc_espressif_esp32s31_layout::{devices::FLASH_BOOT_MODE, memory::MMU_PAGE_BYTES};
 use oer_soc_espressif_family_boot::{
     WaitFailure,
     flash::{FlashStart, Words},

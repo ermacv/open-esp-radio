@@ -9,11 +9,11 @@ description = "ESP32-S31 flash driver: the owner of the flash's two controllers 
 readme = "README.md"
 
 [dependencies]
+oer-soc-espressif-esp32s31-layout = { path = "../../layout" }
 oer-ip-espressif-cache-block = { path = "../../../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-ip-espressif-spi-mem-c-block = { path = "../../../../../ip/espressif/spi-mem-c/block" }
 oer-ip-espressif-spi1-mem-c-block = { path = "../../../../../ip/espressif/spi1-mem-c/block" }
-oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-ip-jedec-spi-nor-block = { path = "../../../../../ip/jedec/spi-nor/block" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }

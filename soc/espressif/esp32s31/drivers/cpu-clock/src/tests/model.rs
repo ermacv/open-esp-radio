@@ -124,7 +124,7 @@ pub struct ClockTree {
     update: HostIdle,
     /// How the one that an earlier stage started does, by the run's time.
     earlier: HostIdle,
-    calibration: PllCalibration,
+    pub calibration: PllCalibration,
     selector: Selector,
     /// When the last update started; none before the first.
     updated: Cell<Option<RunInstant>>,

@@ -93,6 +93,7 @@ Data is not run, so it lies with the thing it tells of: a chip's facts in
 | that flash on the S31's controllers | `soc/espressif/esp32s31/drivers/flash` | it knows the chip |
 | a checksum the image's maker and the chip's loader need | `portable/values/checksum` | it knows nothing outside |
 | a power in dBm, of a block's word and of a frame's element | `portable/values/power` | it knows nothing outside |
+| a voltage, of a regulator's level and of what a memory runs at | `portable/values/voltage` | it knows nothing outside |
 | a clock a test moves by hand | `portable/time/model` | it stands in for the time's contract |
 | writing an image to a plugged board | `board/device` | one board, no laboratory |
 | `cargo fw flash` | `tools/fw` | it joins the making, the board and the laboratory |
@@ -242,6 +243,7 @@ only for code proved neutral.
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
 | `platform/` | Startup and execution, in a family's root |
 | `layout`, `board` | In a chip's root, what its images are given as constants: the address map of the staged boot, and what the board that carries the chip asks of them |
+| `sleep` | What the whole chip does at once and no device of it does alone: asleep and back, over the chip's drivers, which do not know it. Each depth of a sleep is a name of one enum |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
 | a protocol's name in a chip's root (`ieee80211`) | The same of that protocol on the chip: its memory, its driver under the protocol's runtime and its tasks, so that an image without it builds none of it |
 | `bootstrap` | A chip's first image |
@@ -286,7 +288,8 @@ traits of their border and `portable/memory/hand-over`, and names neither side's
 runtime; neither side names it. Each `protocols/network/*` package has an explicit layer in
 `oer-tools-test-layers`: the network codec stands on the values and the time of
 `portable/` and the IEEE 802 wire (`protocols/ieee802/wire`), and the network
-contract on the two codecs. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
+contract on the two codecs. An application's protocol over it (`protocols/network/mdns/core`) stands on
+its messages in the codec, and on neither the network's core nor its runtime. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
 network codecs carry and stands on `oer-portable-values-wire` alone. A package
 `ip/<vendor>/<unit>/block` is a unit's block: it stands on `portable/` alone, its
 MMIO among it, and names no chip; the PAC depends on it, which makes its

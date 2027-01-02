@@ -687,6 +687,48 @@ have. A core asks that an answer has 1 232 octets at most (RFC 6891), for it put
 Two departures, each marked at the top of `dns.rs`: nothing is kept of an answer or a failure (RFC 1123, 6.1.3.3), and no
 question goes over TCP (RFC 7766, 5). A third is at the first of the times.
 
+## Groups of hosts
+
+**Anybody sends to a group** (RFC 1112, 2): a datagram to 224.0.0.0 to 239.255.255.255 goes at once, as a broadcast does,
+to the station address that the group has, 01-00-5E and the last 23 bits (6.4). No neighbor is asked for and nobody joins
+for it. It lives for one network (6.1), or as long as its socket says with `to_groups_within`. What goes to one host or to
+everybody has 64, or what `to_hosts_within` says (RFC 1122, 4.1.4).
+
+**A socket hears the groups that it joined**, on its own port: `join_group`, `leave_group`. Whether a core's sockets may is a
+parameter of it, `G`: `NoGroups`, the default, has none of the code for it, and `CoreBrand::with_groups` lends it the places
+for its `Memberships`, one for each socket in each group. A close leaves all, and so does the network's end.
+
+A frame to a group of stations is taken where somebody hears a group of that station address, and it has a datagram to a
+group of hosts (RFC 1122, 3.3.6). 32 groups share each station address, so the datagram says which it is. One that came to
+our station alone counts too: an access point may send a group's frames so, to each of its own. What is to a group is
+never an answer to DHCP or to a question of names, and an echo request to one is not answered (RFC 1122, 3.2.2.6, leaves that open).
+
+**A datagram says to whom it came** (RFC 1122, 4.1.3.5), in a group or not: `SentTo` is us, everybody, or a group by its name.
+
+One departure, at `Core::send`: what goes to a group never comes back to its own host (RFC 1112, 6.2).
+
+### What the routers are told
+
+An access point or a switch that looks who is in a group sends its datagrams nowhere else, but for those to 224.0.0.0/24 (RFC
+4541, 2.1.2), and a router sends none at all. So where a core hears groups it tells of them by IGMPv3 (RFC 9776), and to a router of version 2 in
+the words of that (RFC 2236). Each message lives for one network, has the option by which routers look at it, and goes as
+control work, before the datagrams.
+
+| What happens | What goes |
+| --- | --- |
+| the first socket joins a group, or the last leaves it | that it did, at once, and once more within a second by chance |
+| a router asks | one answer with each group that it asked for, by chance within the time that it gives, and never at once |
+| it asks again before that | the answer waits no longer for it, and may go sooner |
+| the link comes up at another epoch | every group that is heard, as if it was joined: the routers may be others |
+| a router of version 2 asked | a message for each group, until none was heard for 250 seconds and ten times what the last one gave. A leave is told once |
+
+Of 224.0.0.1 nothing is told. Without an address nothing goes, and what is owed waits for one. A query without the routers'
+option, one for every group that is to another than 224.0.0.1, and one of version 1 are not read: `NetEvent::Query` tells of them. Whatever a stranger asks, one answer waits, so
+it has a message of ours for a query at the most, and ten or so a second.
+
+Two departures, each marked at the top of `groups.rs`: a router of version 1 is not answered, and another host's word of a
+group does not keep ours back.
+
 ## Answering echoes
 
 An echo request for the interface's own address owes a reply from that

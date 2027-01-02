@@ -18,6 +18,8 @@
 //! plus its bound plus one tick, and a wait that fails fails one tick later
 //! than its bound alone would say.
 
+use core::num::NonZeroU8;
+
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, DomainDuration, DomainInstant, Duration};
 use oer_protocols_host_link_line::text;
@@ -69,6 +71,36 @@ impl BootWait {
     /// The longest the wait may take.
     pub const fn bound(self) -> Duration {
         self.bound
+    }
+}
+
+/// How a step that has to come back is tried: so often, each time within its budget. All of it has an end that is known
+/// where it is written, far below the watchdog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Tries {
+    pub times: NonZeroU8,
+    pub each: BootBudget,
+}
+
+impl Tries {
+    /// `step` until it succeeds, each time under a deadline of its own on `clock`.
+    ///
+    /// # Errors
+    /// The last one's, where none did.
+    #[inline(always)]
+    pub fn until<T, E, C: Clock<D> + ?Sized, D: Deadlines>(
+        self,
+        clock: &C,
+        mut step: impl FnMut(&BootDeadline<'_, C, D>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut answer = step(&BootDeadline::start(clock, self.each));
+        for _ in 1..self.times.get() {
+            if answer.is_ok() {
+                break;
+            }
+            answer = step(&BootDeadline::start(clock, self.each));
+        }
+        answer
     }
 }
 

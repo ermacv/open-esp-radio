@@ -20,6 +20,8 @@ loses nothing.
   `place::<START>`, the same shift and mask as a literal accessor); no
   constructor keeps the low bits of any value. The wire's fields and a
   register's fields are both these numbers.
+- `SignMagnitude<WIDTH>`: a number that a word keeps as a sign's bit beside a
+  magnitude of `WIDTH` bits.
 - `Set<M>`: a set of the members of one enum, a bit a member, its place
   in its enum. `members!` makes an enum a set's members and proves at
   compile time that each place is its position and has one of 32 bits.

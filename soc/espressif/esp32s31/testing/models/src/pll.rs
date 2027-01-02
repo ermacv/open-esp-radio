@@ -45,6 +45,8 @@ pub struct PllCalibration {
     ends: HostIdle,
     /// When the last one began; none before the first.
     began: Cell<Option<RunInstant>>,
+    /// How many of the next that begin never end.
+    lost: Cell<u32>,
 }
 
 impl PllCalibration {
@@ -54,12 +56,20 @@ impl PllCalibration {
             pll,
             ends,
             began: Cell::new(None),
+            lost: Cell::new(0),
         }
     }
 
     /// One begins at `now`.
     pub fn begins(&self, now: RunInstant) {
-        self.began.set(Some(now));
+        let lost = self.lost.get();
+        self.lost.set(lost.saturating_sub(1));
+        self.began.set((lost == 0).then_some(now));
+    }
+
+    /// The next `times` that begin never end.
+    pub fn loses(&self, times: u32) {
+        self.lost.set(times);
     }
 
     /// Whether one was begun and has ended by `now`.

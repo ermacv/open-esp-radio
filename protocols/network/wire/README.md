@@ -15,6 +15,7 @@ header fields, TCP headers and options, DHCP messages, DNS questions and answers
 | `icmp` | ICMPv4 Echo and Echo Reply |
 | `dhcp` | DHCP's fixed fields, magic cookie and options, read and written |
 | `dns` | A question for the IPv4 addresses of a name, written, and the answer to it, read; names as they are typed and as they lie in a message |
+| `dns::multicast` | The messages of multicast DNS (RFC 6762), read and written: what a host has for its name and its services (RFC 6763), what it asks and what it is asked, and which of two hosts keeps a name |
 
 A parse returns a checked value over the caller's bytes or a typed refusal;
 a valid header of another kind (another EtherType, another IP protocol) is

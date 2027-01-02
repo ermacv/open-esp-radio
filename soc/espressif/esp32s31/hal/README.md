@@ -104,8 +104,8 @@ the PSRAM MMU, each of its IP block), and the PSRAM's driver
 bytes once. It keeps no flash owner either: the root hands the bootstrap
 the flash's two controllers (`boot::FlashParts`: the cache-side controller
 with the flash MMU, and the command port, each of its IP block), which the
-flash's driver (`soc/espressif/esp32s31/drivers/flash`) owns, takes and tunes. The flash and PSRAM windows and the MMU's page are the chip
-knowledge's render of the facts (`oer-soc-espressif-esp32s31-knowledge`'s
+flash's driver (`soc/espressif/esp32s31/drivers/flash`) owns, takes and tunes. The flash and PSRAM windows and the MMU's page are the
+layout's render of the facts (`oer-soc-espressif-esp32s31-layout`'s
 `memory`), which the HAL's `system::memory::map` gives as layout regions.
 
 A timer group is shut while nobody uses it (`TimerGroup0Clock`, `TimerGroup1Clock` of `ip/hp-sys-clkrst`),
@@ -185,12 +185,11 @@ live in `oer-soc-espressif-esp32s31-drivers-brownout`, with mode 0's settings, w
 read; the chip's waits and threshold live in `oer-soc-espressif-esp32s31-bootstrap`.
 
 The PMU's unit puts (`RadioSupply::rest`) the radio's power at its
-power-on value at every start: the RF circuits off (`PMU.RF_PWC`), the baseband's
-analog bus off (`PMU.HP_ACTIVE_HP_CK_POWER`, bit 22, by that word's owner) and the
-modem's gates by the code of a modem that sleeps (`PMU.HP_ACTIVE_ICG_MODEM` and its
-two updates). The software reset keeps all three, and a program that leaves the
+power-on value at every start: the RF circuits off (`PMU.RF_PWC`) and the modem's gates by the code of a modem that sleeps (`PMU.HP_ACTIVE_ICG_MODEM` and its
+two updates). The software reset keeps both, and a program that leaves the
 radio off would run with them on. The vendor's start never writes the first and
-switches the other two on. The step follows the bootstrap's last use of the analog
+writes the code of an active modem. The analog I²C's power (`PMU.HP_ACTIVE_HP_CK_POWER`, bit 22) is the
+active state's, on from the start with a radio or none. The step follows the bootstrap's last use of the analog
 bus, whose clock's map is empty under that code.
 
 `boot::Soc` owns the core-control and access-filter parts and the generator of random

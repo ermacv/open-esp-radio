@@ -8,6 +8,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Reaches, Taken, Way,
 };
+use oer_protocols_network_wire::address::Ipv4Group;
 use oer_protocols_network_wire::dns::Name;
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -15,13 +16,15 @@ use crate::block::{Block, CoreBrand, Group, Pool};
 use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::{Count, counted};
 use crate::dns::{Asker, Looked, Looks, Names, NoNames};
+use crate::groups::Hears;
+use crate::groups::{Memberships, NoGroups};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
     Alike, Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
-    Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent, OpenRefused, Outcome,
-    Queued, Remote, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState,
-    Undelivered, Went, WorkId,
+    Eviction, FillFailed, FirstSocket, Flow, Grant, JoinRefused, LinkNews, NetEvent, OpenRefused,
+    Outcome, Queued, Remote, SendRefusal, SendRefused, SentTo, SocketEnd, SocketId, StaleSocket,
+    TagState, TimeToLive, Undelivered, Went, WorkId,
 };
 use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
@@ -67,6 +70,7 @@ pub struct LentDatagram<'m, B, H> {
     /// Its socket's, as [`SocketId::flow`] names it.
     pub flow: Flow,
     pub remote: Remote,
+    pub to: SentTo,
     /// Where the datagram's data lies in the frame's Ethernet payload.
     pub data: core::ops::Range<usize>,
     pub frame: H,
@@ -156,8 +160,9 @@ pub struct NetworkOwner<
     S = NoServer,
     X = NoTcp,
     N = NoNames,
+    G = NoGroups,
 > {
-    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
     pool: Pool<'m, B, SIZE>,
 }
 
@@ -172,12 +177,13 @@ impl<
     T: Copy,
     S: Serves,
     N: Looks,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, NoTcp, N>
+    G: Hears,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, NoTcp, N, G>
 {
     /// The owner of `brand`'s core, which carries no connections.
     pub fn new(
         room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B, N>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
     ) -> Self {
@@ -197,13 +203,53 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, Memberships<'m>>
+{
+    /// See [`Core::join_group`].
+    ///
+    /// # Errors
+    /// [`JoinRefused`].
+    pub fn join_group(
+        &mut self,
+        socket: &SocketId<B>,
+        group: Ipv4Group,
+    ) -> Result<(), JoinRefused> {
+        self.core.join_group(socket, group)
+    }
+
+    /// See [`Core::leave_group`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn leave_group(
+        &mut self,
+        socket: &SocketId<B>,
+        group: Ipv4Group,
+    ) -> Result<(), StaleSocket> {
+        self.core.leave_group(socket, group)
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    S: Serves,
+    X: Streams<'m, B, SIZE>,
+    N: Looks,
+    G: Hears,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
     #[inline(always)]
     pub fn with_tcp(
         room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B, N>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         tcp: X,
@@ -221,7 +267,7 @@ impl<
     #[inline(always)]
     pub fn with_first(
         room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B, N>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         tcp: X,
@@ -345,7 +391,7 @@ impl<
         count: &C,
     ) -> Result<Transmitted<T, CREDITS>, Unsent> {
         let another =
-            |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+            |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
              asked: Asked,
              next: &mut Option<Grant<B>>| {
                 let takes =
@@ -377,7 +423,7 @@ impl<
             *next = None;
             return Err(Unsent::Nowhere);
         }
-        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
                     _,
                     next: &mut Option<Grant<B>>| *next = None;
         self.fill(port, now, (next, none), produce, (&goes, &|_| 0), count)
@@ -392,7 +438,7 @@ impl<
         (next, another): (
             &mut Option<Grant<B>>,
             impl FnOnce(
-                &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+                &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
                 Asked,
                 &mut Option<Grant<B>>,
             ),
@@ -627,6 +673,7 @@ impl<
             (Taken::Kept(frame), Some((to, loan))) => Intake::Lent(LentDatagram {
                 flow: to.flow,
                 remote: to.remote,
+                to: to.to,
                 data: to.data,
                 frame,
                 loan,
@@ -788,6 +835,30 @@ impl<
         self.core.open_in(port, dscp, group)
     }
 
+    /// See [`Core::to_hosts_within`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn to_hosts_within(
+        &mut self,
+        socket: &SocketId<B>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        self.core.to_hosts_within(socket, time)
+    }
+
+    /// See [`Core::to_groups_within`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn to_groups_within(
+        &mut self,
+        socket: &SocketId<B>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        self.core.to_groups_within(socket, time)
+    }
+
     /// See [`Core::queued`].
     pub fn queued(&self) -> impl Iterator<Item = Queued<B>> + '_ {
         self.core.queued()
@@ -835,7 +906,22 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, &'m mut Names<'m, B>>
+    G: Hears,
+>
+    NetworkOwner<
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        T,
+        S,
+        X,
+        &'m mut Names<'m, B>,
+        G,
+    >
 {
     /// See [`Core::look_up`].
     pub fn look_up(&mut self, now: Instant, asker: &Asker<B>, name: Name<'_>) {
@@ -865,7 +951,8 @@ impl<
     S: Serves,
     X: Connects<'m, B, SIZE>,
     N: Looks,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// The end of a connection behind [`Self::ends`], which gave it one if nothing else had:
     /// [`Ending::Retired`](crate::Ending::Retired). A peer's close is said only if all before it was

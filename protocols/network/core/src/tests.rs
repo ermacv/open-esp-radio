@@ -16,10 +16,10 @@ use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
 use self::ported::{CommandState, NetworkOwner};
 use crate::{
-    Block, BlockStorage, Brand, Class, Core, CoreBrand, Evicted, Eviction, Group, Interface, Ipv4,
-    Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent, NetworkClaim, NoServer, NotLent,
-    OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal, Unsent, claim,
-    with_local_network,
+    Block, BlockStorage, Brand, Class, Core, CoreBrand, Evicted, Eviction, Group, Hears, Interface,
+    Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, MembershipStorage, Memberships, Mtu, NetEvent,
+    NetworkClaim, NoGroups, NoNames, NoServer, NoTcp, NotLent, OpenRefused, Outcome, Pool,
+    PrefixLength, Remote, SendRefusal, Unsent, claim, with_local_network,
 };
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, FramePort, Lent, More, Priority, Slot, Way,
@@ -40,7 +40,9 @@ const PEER_IP: [u8; 4] = [192, 0, 2, 2];
 const GATEWAY: [u8; 4] = [192, 0, 2, 254];
 
 /// A declared work's tag in these tests: a number each test chooses.
-type Stack<'n, B> = NetworkOwner<'n, B, SIZE, 2, 2, 2, 2, Port, u32>;
+type Stack<'n, B, G = NoGroups> =
+    NetworkOwner<'n, B, SIZE, 2, 2, 2, 2, Port, u32, NoServer, NoTcp, NoNames, G>;
+type Hearing<'n, B> = Stack<'n, B, Memberships<'n>>;
 type Small<'n, B> = NetworkOwner<'n, B, SIZE, 1, 1, 1, 2, Port, u32>;
 type Blocks<'n, B> = Pool<'n, B, SIZE>;
 
@@ -293,6 +295,23 @@ fn run(interface: Interface, test: impl for<'n> FnOnce(&mut Stack<'n, LocalNetwo
     run_with_group(interface, 0, |stack, _| test(stack));
 }
 
+/// [`run`], where the sockets may be in `PLACES` groups of hosts, counted for each.
+fn run_hearing<const PLACES: usize>(test: impl for<'n> FnOnce(&mut Hearing<'n, LocalNetwork<'n>>)) {
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let places =
+            std::boxed::Box::leak(std::boxed::Box::new(MembershipStorage::<PLACES>::new()));
+        let brand = brand.with_groups(places.places());
+        let interface = interface(OUR_IP, 24, Some(GATEWAY));
+        test(&mut NetworkOwner::new(
+            brand,
+            interface,
+            pool,
+            Port::default(),
+        ));
+    });
+}
+
 /// [`run`], with a group of at most `limit` blocks.
 fn run_with_group(
     interface: Interface,
@@ -456,7 +475,7 @@ fn unproduced<T>(
 }
 
 /// Send the next ready work.
-fn send_next<B>(stack: &mut Stack<'_, B>, now: Instant) -> Result<(), Unsent> {
+fn send_next<B, G: Hears>(stack: &mut Stack<'_, B, G>, now: Instant) -> Result<(), Unsent> {
     let demand = stack.poll_demand(now).unwrap();
     // No declared work: no producer's outcome comes with the frame.
     stack
@@ -604,14 +623,7 @@ fn no_route_refuses_and_returns_the_block() {
 fn what_is_no_host_is_refused_beside_a_router() {
     world!(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
-        for address in [
-            [0, 0, 0, 0],
-            [127, 0, 0, 1],
-            [192, 0, 2, 0],
-            [224, 0, 0, 251],
-            [239, 255, 255, 250],
-            [240, 0, 0, 1],
-        ] {
+        for address in [[0, 0, 0, 0], [127, 0, 0, 1], [192, 0, 2, 0], [240, 0, 0, 1]] {
             let block = filled(stack.pool(), b"nowhere");
             let to = Remote {
                 address: Ipv4Address::new(address),
@@ -2197,7 +2209,9 @@ mod demands;
 mod dhcp;
 mod echo;
 mod ends;
+mod groups;
 mod idle;
+mod igmp;
 mod lending;
 mod links;
 mod materialised;
