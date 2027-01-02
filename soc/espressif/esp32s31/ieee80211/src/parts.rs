@@ -17,11 +17,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegi
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_session::parts::RadioPartitions;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+use oer_soc_espressif_esp32s31_root::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioParts;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
-use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 
 /// What the session owns, everything off.
 pub struct SessionParts {

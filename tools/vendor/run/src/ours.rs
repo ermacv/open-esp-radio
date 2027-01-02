@@ -1,4 +1,4 @@
-//! Our side: the procedure called by its real signature over the HAL's
+//! Our side: the procedure called by its real signature over the blocks'
 //! hardware on the journal, its counter the journal's time, marking what
 //! the procedure asks of time.
 

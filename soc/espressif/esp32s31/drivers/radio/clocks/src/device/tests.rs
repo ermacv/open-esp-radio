@@ -8,7 +8,7 @@ use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources;
 use super::*;
 use crate::accounting::{ModemClockModule, ModemClocks};
 use oer_portable_machine_model::{JournalLog, JournalPlaces, Unmarked, compare_runs};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked::parts as radio;
+use oer_soc_espressif_esp32s31_root::radio_parts::hooked::parts as radio;
 
 type Parts<'a> = ClockParts<JournalPlaces<'a, FromFacts, Unmarked>>;
 

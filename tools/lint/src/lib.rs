@@ -100,7 +100,7 @@ impl Package {
 
     /// Whether it compiles for the chip only beside the application entry
     /// with a chip: the entry and what depends on it take the chip from the
-    /// entry's feature, a package of the family from the port that chip's HAL
+    /// entry's feature, a package of the family from the port that chip's platform
     /// fills.
     fn needs_chip(&self) -> bool {
         self.name == ENTRY
@@ -390,7 +390,7 @@ mod tests {
             "portable/values/bounded",
             "protocols/ieee80211/wire",
             "ip/espressif/ecc/block",
-            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/root",
             "oer",
             "examples/blink",
             "hil/agent",

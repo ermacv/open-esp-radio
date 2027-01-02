@@ -1,7 +1,7 @@
-//! PHY-owned action lowering onto narrow ESP32-S31 HAL capabilities.
+//! PHY-owned action lowering onto the narrow capabilities of the chip's blocks.
 //!
 //! Hardware-independent PHY state machines decide when an action occurs.
-//! This module owns PHY-specific value transforms and composes the finite HAL
+//! This module owns PHY-specific value transforms and composes the finite operations of the blocks
 //! operations that realize each action. It does not own PAC capabilities,
 //! register identities, polling policy, or runtime/protocol state.
 
@@ -134,7 +134,7 @@ pub(crate) fn publish_phy_tx_cap(
     registers: &mut impl SharedPhyAccess,
     read_back: crate::analog::i2c::TxCapacitorByte,
 ) {
-    use oer_soc_espressif_esp32s31_hal::analog_i2c;
+    use oer_soc_espressif_esp32s31_root::analog_i2c;
     crate::registers::analog_bus(registers).write_command_slot(
         oer_portable_values_bounded::Index::constant::<1>(),
         analog_i2c::txrf::tx_stage_capacitors::ADDRESS,
@@ -220,7 +220,7 @@ pub(crate) fn end_phy_rxiq_root_correction(registers: &mut impl SharedPhyAccess)
 }
 
 /// Complete rev0 ROM `phy_reg_init` at `0x2f82_3ef8`, size `0x52`, with
-/// every direct and tail child reproduced by source-owned safe HAL leaves.
+/// every direct and tail child reproduced by source-owned safe leaves of the blocks.
 pub(crate) fn configure_phy_registers(
     registers: &mut impl CalibrationAccess,
     parameters: crate::calibration::baseband::PhyRegisterInitParameters,

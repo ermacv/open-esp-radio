@@ -157,7 +157,7 @@ its MAC, so an edge of one halts no other:
 
 The chip's code holds these states with what lies outside the block: on the ESP32-S31 the
 MAC's timers and the baseband's gate (`OpenMac` and its
-neighbours of the HAL), and it writes back after a pulse what the block's other owners
+neighbours), and it writes back after a pulse what the block's other owners
 keep in it.
 
 So a pulse of `RST_WIFIMAC` follows a clocking or a stop request, and a

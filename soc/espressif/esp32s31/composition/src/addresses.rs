@@ -4,7 +4,7 @@
 //! vendor's custom, and no fact of the eFuse.
 
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress, IndividualAddressError, TwoAddresses};
-use oer_soc_espressif_esp32s31_hal::peripherals::efuse::AddressFuseRegisters;
+use oer_soc_espressif_esp32s31_root::AddressFuseRegisters;
 
 /// The addresses of the two interfaces: the station has the factory's own, and the access point the local one made of it.
 ///

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The order of a receive list that ends at a zero link: what the walker completed, the tail, the doorbell and the limits of an exchange, over a port of the chip HAL's atoms"
+description = "The order of a receive list that ends at a zero link: what the walker completed, the tail, the doorbell and the limits of an exchange, over a port of the unit's atoms"
 readme = "README.md"
 
 [dependencies]

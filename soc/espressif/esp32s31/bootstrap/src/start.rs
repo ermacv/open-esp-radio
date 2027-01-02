@@ -12,10 +12,7 @@ use oer_protocols_host_link_wire::{Table, Text};
 use oer_soc_espressif_esp32s31_drivers_flash::Flash;
 use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast;
 use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
-use oer_soc_espressif_esp32s31_hal::system::{
-    boot,
-    root::{Bootstrap, Root},
-};
+use oer_soc_espressif_esp32s31_root::{Bootstrap, Root, boot};
 use oer_soc_espressif_family_boot::{BootFailure, boot_clock::BootClock, mmu, wait::BootDeadline};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_memory_map::Layout;

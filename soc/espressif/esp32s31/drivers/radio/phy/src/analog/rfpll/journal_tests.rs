@@ -757,7 +757,7 @@ type JournalHardware<'h, 'a, S> = crate::registers::SensedHardware<
 const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// The vendor's direct run of [`REQUEST`] over [`Synthesizer::SHORT`]'s
-/// bytes, as the HAL's operations with literal bytes and the vendor's
+/// bytes, as the blocks' operations with literal bytes and the vendor's
 /// delays: the SDM image of 0x985 at the 40 MHz crystal is
 /// `[0x05, 0xbb, 0x3b, 0x31]`; the lock is seen at its first read; the
 /// calibrated capacitor is 0x1fe; the search samples 0x1fe and 0x1fd down

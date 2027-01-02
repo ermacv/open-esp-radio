@@ -10,11 +10,11 @@ use oer_soc_espressif_esp32s31_drivers_automatic_voltage::{
     self as automatic_voltage, AutomaticVoltage, Devices, LoopDistance,
 };
 use oer_soc_espressif_esp32s31_drivers_cpu_clock::{self as cpu_clock, CpuClockDevices};
-use oer_soc_espressif_esp32s31_hal::system::{
-    boot::{BOOT_BUDGET, CpuProfile, HartsClock as Lent},
-    root::CoreVoltageParts,
-};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BusDividers, CpuRoot, MemDivider};
+use oer_soc_espressif_esp32s31_root::{
+    CoreVoltageParts,
+    boot::{BOOT_BUDGET, CpuProfile, HartsClock as Lent},
+};
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 
 use crate::gates::{Owners, Told};

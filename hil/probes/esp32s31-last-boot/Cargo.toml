@@ -40,7 +40,7 @@ oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espre
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../../soc/espressif/esp32s31/ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../../soc/espressif/esp32s31/ip/pmu/block" }
 oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-starts = { path = "../../../soc/espressif/family/starts" }

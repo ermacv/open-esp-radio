@@ -122,7 +122,7 @@ fn a_panic_above_its_budget_is_told_by_its_function_once() {
         elf: CheckedElf::Runtime,
         panics: Panics {
             layers: vec![
-                budgeted("hal", 2, 0),
+                budgeted("soc", 2, 0),
                 budgeted("firmware", 1, 1),
                 budgeted("soc", 1, 1),
             ],
@@ -130,8 +130,8 @@ fn a_panic_above_its_budget_is_told_by_its_function_once() {
             warnings: Vec::new(),
             roots: vec![root("T1", false), root("hart0-P2", true)],
             sites: vec![
-                site(1, "hal", "a::pump", "T1"),
-                site(2, "hal", "a::pump", "T1"),
+                site(1, "soc", "a::pump", "T1"),
+                site(2, "soc", "a::pump", "T1"),
                 site(3, "firmware", "probe::fails", "T1"),
                 site(4, "soc", "b::handler", "hart0-P2"),
             ],

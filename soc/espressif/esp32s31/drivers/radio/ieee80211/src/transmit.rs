@@ -81,7 +81,7 @@ use oer_protocols_ieee80211_wire::ampdu::{
 };
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
 use bound::Bound;
 pub use bound::TxTime;

@@ -53,10 +53,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     Polled, Seen, WaitTally, Waited, short_settle,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, Phy, PhyPlace, Rf, register};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    SAR_I2C_RESET_SETTLE, SensorSupply,
-};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{SAR_I2C_RESET_SETTLE, SensorSupply};
 use oer_soc_espressif_esp32s31_testing_models::analog::{AnalogMaster, BehindTheSupply};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -1359,7 +1357,7 @@ fn a_branch_runs_from_its_threshold_on() {
     use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
         Branch, Busy, Common, TrackingInputs,
     };
-    use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
+    use oer_soc_espressif_esp32s31_root::temperature_sensor::TemperatureShift;
     let inputs = |rfpll, tx_power, common, transmit| {
         let rig = Rig::new();
         let mut made = None;
@@ -1431,7 +1429,7 @@ fn a_branch_runs_from_its_threshold_on() {
 /// A limit at the calibration's threshold or under it would keep nothing, and is no policy.
 #[test]
 fn a_limit_that_keeps_nothing_is_refused() {
-    use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
+    use oer_soc_espressif_esp32s31_root::temperature_sensor::TemperatureShift;
     let with = |limit| {
         POLICY.with(
             Thresholds::VENDOR,

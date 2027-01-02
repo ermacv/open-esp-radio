@@ -36,11 +36,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_session::parts::split;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
-use oer_soc_espressif_esp32s31_hal::system::root::{
+use oer_soc_espressif_esp32s31_platform::Port;
+use oer_soc_espressif_esp32s31_root::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_root::{
     Armed, PlatformParts, ProgramRight, Root, WatchdogParts, Watchdogs,
 };
-use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
-use oer_soc_espressif_esp32s31_platform::Port;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Table as _, WithPend};
 use oer_soc_espressif_family_platform_runtime::Handoff;

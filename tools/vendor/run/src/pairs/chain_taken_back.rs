@@ -88,7 +88,7 @@ fn run_ours<'c>(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
         |mac| {
             let _stopped = mac
-                .transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>()
+                .transmit::<oer_soc_espressif_esp32s31_root::layouts::DmaWindow>()
                 .take_back_tx(queue, counter);
         },
     );

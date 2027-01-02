@@ -46,12 +46,12 @@ them again, for a hart that rests between two. Each hart has
 one grant, so one controller and one router.
 `entry!` supplies that entry, the image's single panic handler and the common
 CPU-exception handler. The image
-takes the ground over with its chip's HAL (on the S31 `Unadopted::adopt`: the core-control words
+takes the ground over with its chip's root (on the S31 `Unadopted::adopt`: the core-control words
 installed, the program's watchdogs armed), says how the last start ended, and then gives the
 boot hart its interrupt context by `Entered::adopt`, with its interrupt table, the hart's grant,
 the early console writer and what the chip says beside an exception. The order is the
 composition's own (`soc/espressif/esp32s31/composition/src/start.rs`), and types hold what matters
-of it: the grant is in what the HAL gives behind the arming alone.
+of it: the grant is in what the root gives behind the arming alone.
 
 Between the two the composition reports raw causes for every hart and the image's retained
 records by the early console writer (`EndLog`), which lies in the hardware with its clock

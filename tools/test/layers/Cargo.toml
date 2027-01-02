@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Workspace structure rules: names, the unsafe boundary, layer roles and HAL atoms"
+description = "Workspace structure rules: names, the unsafe boundary, layer roles and root atoms"
 readme = "README.md"
 
 [dev-dependencies]

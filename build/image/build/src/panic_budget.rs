@@ -78,7 +78,7 @@ mod tests {
             "packages": [
                 { "name": "oer-soc-espressif-esp32s31-pac", "manifest_path": "/w/soc/espressif/esp32s31/pac/Cargo.toml",
                   "metadata": null },
-                { "name": "oer-soc-espressif-esp32s31-hal", "manifest_path": "/w/soc/espressif/esp32s31/hal/Cargo.toml",
+                { "name": "oer-soc-espressif-esp32s31-root", "manifest_path": "/w/soc/espressif/esp32s31/root/Cargo.toml",
                   "metadata": null },
                 { "name": "image", "manifest_path": "/w/examples/image/Cargo.toml",
                   "metadata": { "open-radio": { "panic-budget": declared } } },
@@ -93,11 +93,11 @@ mod tests {
     #[test]
     fn the_budget_and_the_layers_of_the_workspace_are_read() {
         let contract = contract_of(
-            metadata(serde_json::json!({ "runtime": { "hal": 2 }, "bootstrap": { "core": 1 } })),
+            metadata(serde_json::json!({ "runtime": { "soc": 2 }, "bootstrap": { "core": 1 } })),
             "image",
         )
         .unwrap();
-        assert_eq!(contract.budget.of(CheckedElf::Runtime, Layer::Hal), 2);
+        assert_eq!(contract.budget.of(CheckedElf::Runtime, Layer::Soc), 2);
         assert_eq!(contract.budget.of(CheckedElf::Runtime, Layer::Core), 0);
         assert_eq!(contract.budget.of(CheckedElf::Bootstrap, Layer::Core), 1);
         assert_eq!(
@@ -105,8 +105,8 @@ mod tests {
             Layer::Pac
         );
         assert_eq!(
-            contract.layers.of("oer_soc_espressif_esp32s31_hal::x"),
-            Layer::Hal
+            contract.layers.of("oer_soc_espressif_esp32s31_root::x"),
+            Layer::Soc
         );
         assert_eq!(contract.layers.of("image::main"), Layer::Firmware);
     }

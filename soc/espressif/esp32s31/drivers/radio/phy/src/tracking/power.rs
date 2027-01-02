@@ -8,9 +8,7 @@
 //! is deliberately absent.
 
 use crate::tx::gain::GainBase;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    Temperature, TemperatureShift,
-};
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{Temperature, TemperatureShift};
 
 /// The temperature the tracking computes from: the read one, held to -60 and 80. The policy's
 /// shift for the TX power is this one's from the temperature the gain base was last computed

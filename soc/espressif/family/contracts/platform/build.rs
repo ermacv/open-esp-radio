@@ -1,4 +1,4 @@
-//! Generates the hart geometry of the chip the HAL's feature selects
+//! Generates the hart geometry of the chip the chip's platform selects by a feature
 //! (`geometry.rs`, the PAC's generator `hart_geometry` over the same facts)
 //! and publishes the chip's id as this package's `chip` metadata. Without a
 //! chip feature it generates nothing.
@@ -15,7 +15,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let id = match chips.as_slice() {
         [] => return Ok(()),
         [id] => *id,
-        _ => return Err(format!("a HAL selects exactly one chip, not {chips:?}").into()),
+        _ => {
+            return Err(
+                format!("a chip's platform selects exactly one chip, not {chips:?}").into(),
+            );
+        }
     };
     let (facts, files) = oer_build_chip_facts::tracked::facts(id)?;
     let vectors = oer_build_chip_facts::Vectors::of(&facts)?;

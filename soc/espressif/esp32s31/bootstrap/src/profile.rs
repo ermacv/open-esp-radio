@@ -1,4 +1,4 @@
-//! S31 profiles and cold-start platform binding, separate from HAL atoms.
+//! S31 profiles and cold-start platform binding, separate from the blocks' atoms.
 #![forbid(unsafe_code)]
 use oer_portable_memory_placement::Place;
 use oer_portable_time_values::{CounterRate, Duration};
@@ -15,11 +15,11 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
-use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
-use oer_soc_espressif_esp32s31_hal::peripherals::efuse::MeasuredSupply;
-use oer_soc_espressif_esp32s31_hal::system::{boot, root::ProgramRight};
+use oer_soc_espressif_esp32s31_ip_efuse_block::MeasuredSupply;
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
 use oer_soc_espressif_esp32s31_layout::{LAYOUT, devices::PSRAM_SUPPLY};
+use oer_soc_espressif_esp32s31_root::clock_sources::XTAL;
+use oer_soc_espressif_esp32s31_root::{ProgramRight, boot};
 use oer_soc_espressif_family_boot::psram::{SensorCode, SupplyCodes, SupplyTaken};
 use oer_soc_espressif_family_boot::{cache::CacheFailure, wait::BootWait};
 
@@ -44,14 +44,14 @@ const _: () = {
 };
 
 const _: () = {
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_CORE_SLEEP) {
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(LP_CORE_SLEEP) {
         panic!("the boot budget admits the third core's sleep");
     }
 };
 
 /// How long the console is off the host's bus where the start has to set it up.
 pub const CONSOLE_LEAVE: BootWait = const {
-    use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::LEAVE;
+    use oer_soc_espressif_esp32s31_root::usb_serial_jtag::LEAVE;
     match BootWait::new("console-leave", LEAVE) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
@@ -59,7 +59,7 @@ pub const CONSOLE_LEAVE: BootWait = const {
 };
 
 const _: () = {
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(CONSOLE_LEAVE) {
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(CONSOLE_LEAVE) {
         panic!("the boot budget admits the console's leave");
     }
 };
@@ -141,7 +141,7 @@ pub const TUNING_PAGES: usize = const {
 };
 
 const _: () = {
-    let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
+    let budget = oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET;
     if !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.calibration)
         || !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.calibration_settle)
         || !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.update)
@@ -157,7 +157,7 @@ const _: () = {
 };
 
 /// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
-/// memory PLL's analog values the HAL names.
+/// memory PLL's analog values the root names.
 pub const PSRAM: psram::PsramProfile = const {
     let size = match psram::Size::new(LAYOUT.psram.length() as usize) {
         Ok(size) => size,
@@ -238,12 +238,11 @@ pub struct Caches {
 pub struct PsramOwners {
     pub parts: boot::PsramParts,
     /// What tells how warm the die is at the search of the read point.
-    pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::ShutSensor<
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlacement,
+    pub sensor: oer_soc_espressif_esp32s31_root::temperature_sensor::ShutSensor<
+        oer_soc_espressif_esp32s31_root::temperature_sensor::SensorPlacement,
     >,
     /// What the sensor stands on.
-    pub sensor_supply:
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply,
+    pub sensor_supply: oer_soc_espressif_esp32s31_root::temperature_sensor::SensorSupply,
 }
 
 /// The least width of the PSRAM's read window, in points of the walk, that a start goes on
@@ -278,8 +277,7 @@ const READ_SEARCH: psram::read_point::ReadSearch =
 
 /// The reset of the temperature sensor's analog side held before its power.
 pub const SENSOR_SETTLE: BootWait = const {
-    let settle =
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+    let settle = oer_soc_espressif_esp32s31_root::temperature_sensor::SAR_I2C_RESET_SETTLE;
     match BootWait::new("temperature-sensor-reset", settle.limit()) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
@@ -337,7 +335,7 @@ const _: () = {
 pub const PSRAM_WAITS: psram::PsramWaits = psram::waits(cache::SYNC);
 
 const _: () = {
-    let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
+    let budget = oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
         || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
         || !budget.admits(PSRAM_WAITS.memory_pll_rate)
@@ -374,8 +372,8 @@ pub const RTC_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(9);
 // failure line that reports it: the deadline's budget plus the longest an
 // early console record waits for room. A faster CPU waits shorter.
 const _: () = {
-    let deadline = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.duration();
-    let record = oer_soc_espressif_esp32s31_hal::system::boot::EARLY_RECORD_LONGEST;
+    let deadline = oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.duration();
+    let record = oer_soc_espressif_esp32s31_root::boot::EARLY_RECORD_LONGEST;
     if !deadline
         .saturating_add(record)
         .is_shorter_than(RTC_WATCHDOG_TIMEOUT)
@@ -403,9 +401,8 @@ const STAGING_OF_A_KIB: Duration = Duration::from_micros(85);
 /// passes the boot's deadline where nobody reads its lines: each waits as long as a record may,
 /// at the slowest rate of the CPU before the boot sets its clock up and at that clock after.
 pub const fn is_in_time_unread(staged: Offset) -> bool {
-    use oer_soc_espressif_esp32s31_hal::{
-        system::boot::{BOOT_BUDGET, CpuProfile},
-        system::boot::{EARLY_RECORD_LONGEST, early_record_at},
+    use oer_soc_espressif_esp32s31_root::boot::{
+        BOOT_BUDGET, CpuProfile, EARLY_RECORD_LONGEST, early_record_at,
     };
     use oer_soc_espressif_family_platform_bootstrap::line::Line;
     let slow = Line::CpuClock.before();
@@ -470,10 +467,8 @@ const _: () = {
     if !timeout.is_shorter_than(SLOW_CLOCK.count_wait().bound()) {
         panic!("the count's bound lies past the counter's own timeout");
     }
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
-        .admits(SLOW_CLOCK.end_periodic_wait())
-        || !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
-            .admits(SLOW_CLOCK.count_wait())
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(SLOW_CLOCK.end_periodic_wait())
+        || !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(SLOW_CLOCK.count_wait())
     {
         panic!("the boot budget admits the slow clock's waits");
     }
@@ -510,14 +505,13 @@ pub type Group0 = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0
 
 /// The two devices RC_SLOW is measured with: the counter, whose group is shut without its guard, and its target word.
 pub type SlowClockDevices = (
-    oer_soc_espressif_esp32s31_hal::system::root::FrequencyCounter0,
+    oer_soc_espressif_esp32s31_root::FrequencyCounter0,
     slow::CalibrationClock,
 );
 
 const _: () = {
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_FAST.settle)
-        || !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
-            .admits(BROWNOUT.threshold_wait)
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(LP_FAST.settle)
+        || !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(BROWNOUT.threshold_wait)
     {
         panic!("the unchanged L3 waits fit the unchanged boot budget");
     }
@@ -544,8 +538,8 @@ pub const fn lines_refused(
 pub fn apply_brownout<
     C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
 >(
-    detector: &mut oer_soc_espressif_esp32s31_hal::system::root::BrownoutDetector,
-    bus: &mut oer_soc_espressif_esp32s31_hal::system::boot::AnalogBusOn<'_>,
+    detector: &mut oer_soc_espressif_esp32s31_root::BrownoutDetector,
+    bus: &mut oer_soc_espressif_esp32s31_root::boot::AnalogBusOn<'_>,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
     brownout::apply(detector, bus.master(), &BROWNOUT, deadline)

@@ -254,7 +254,7 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
         "portable/time/values",
         "ip/espressif/aes/block",
         "protocols/network/core",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
         "oer",
         "hil/agent",
         "hil/echo",

@@ -18,7 +18,7 @@
 //!   (`Executor<Esp32s31, 0>`).
 //!
 //! It also holds what the chip adds to the runtime's fault records, which needs both the
-//! HAL's types and the runtime's records, so neither of them can hold it:
+//! The root's types and the runtime's records, so neither of them can hold it:
 //!
 //! - [`exception`]: what the port read of the interrupt blocks after a trap, as the next boot
 //!   reports it beside the runtime's trap-time frame.
@@ -43,7 +43,7 @@ pub mod addresses;
 /// The brownout detector, which a program has on from its start: its switch off and on again.
 pub mod brownout {
     pub use oer_soc_espressif_esp32s31_drivers_brownout::{Found, OFF, SETTINGS, off, on};
-    pub use oer_soc_espressif_esp32s31_hal::system::root::{BrownoutDetector, BrownoutOn};
+    pub use oer_soc_espressif_esp32s31_root::{BrownoutDetector, BrownoutOn};
 }
 pub mod crypto;
 pub mod exception;
@@ -70,11 +70,11 @@ oer_soc_espressif_family_platform_executor::bind!(
 /// The bootstrap left no rate, or one whose period the MAC's word does not hold.
 #[cfg(target_arch = "riscv32")]
 pub fn slow_clock_period() -> Result<
-    oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod,
+    oer_soc_espressif_esp32s31_root::SlowClockPeriod,
     oer_soc_espressif_family_boot::slow_clock::NoSlowClock,
 > {
     oer_soc_espressif_family_platform_runtime::starts::slow_clock()
-        .and_then(oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::of)
+        .and_then(oer_soc_espressif_esp32s31_root::SlowClockPeriod::of)
         .ok_or(oer_soc_espressif_family_boot::slow_clock::NoSlowClock)
 }
 
@@ -86,16 +86,16 @@ pub fn slow_clock_period() -> Result<
 /// The bootstrap left no rate, or one the hold's word cannot carry: nothing is written.
 #[cfg(target_arch = "riscv32")]
 pub fn arm_watchdogs(
-    parts: oer_soc_espressif_esp32s31_hal::system::root::WatchdogParts,
+    parts: oer_soc_espressif_esp32s31_root::WatchdogParts,
     hang: oer_soc_espressif_esp32s31_drivers_watchdog::HangReset,
 ) -> Result<
-    oer_soc_espressif_esp32s31_hal::system::root::Armed,
+    oer_soc_espressif_esp32s31_root::Armed,
     oer_soc_espressif_family_boot::slow_clock::NoSlowClock,
 > {
     let holds = oer_soc_espressif_family_platform_runtime::starts::slow_clock()
         .and_then(oer_soc_espressif_esp32s31_drivers_watchdog::Holds::at)
         .ok_or(oer_soc_espressif_family_boot::slow_clock::NoSlowClock)?;
-    let oer_soc_espressif_esp32s31_hal::system::root::WatchdogParts {
+    let oer_soc_espressif_esp32s31_root::WatchdogParts {
         mut main0,
         mut main1,
         mut group0,
@@ -112,8 +112,8 @@ pub fn arm_watchdogs(
         holds,
         hang,
     );
-    Ok(oer_soc_espressif_esp32s31_hal::system::root::Armed {
-        watchdogs: oer_soc_espressif_esp32s31_hal::system::root::Watchdogs {
+    Ok(oer_soc_espressif_esp32s31_root::Armed {
+        watchdogs: oer_soc_espressif_esp32s31_root::Watchdogs {
             main0,
             main1,
             rtc,

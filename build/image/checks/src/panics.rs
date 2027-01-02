@@ -32,8 +32,6 @@ pub enum Layer {
     /// Generated register access: `soc/**/pac`, `pac-raw`, `*-pac`,
     /// `*-pac-raw`.
     Pac,
-    /// `soc/<vendor>/<soc>/hal`.
-    Hal,
     /// Every other crate below `soc/`: drivers, platform, adapters.
     Soc,
     Portable,
@@ -51,9 +49,8 @@ pub enum Layer {
 }
 
 impl Layer {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::Pac,
-        Self::Hal,
         Self::Soc,
         Self::Portable,
         Self::Protocols,
@@ -68,7 +65,6 @@ impl Layer {
     pub fn key(self) -> &'static str {
         match self {
             Self::Pac => "pac",
-            Self::Hal => "hal",
             Self::Soc => "soc",
             Self::Portable => "portable",
             Self::Protocols => "protocols",
@@ -90,7 +86,6 @@ impl Layer {
         let parts: Vec<&str> = directory.iter().filter_map(|part| part.to_str()).collect();
         let last = *parts.last()?;
         Some(match *parts.first()? {
-            "soc" if last == "hal" => Self::Hal,
             // A chip's bootstrap is an image of its own.
             "soc" if last == "bootstrap" => Self::Firmware,
             "soc"
@@ -119,7 +114,7 @@ impl std::fmt::Display for Layer {
     }
 }
 
-/// The layer of each workspace crate, by its Rust name (`oer_soc_espressif_esp32s31_hal`).
+/// The layer of each workspace crate, by its Rust name (`oer_soc_espressif_esp32s31_root`).
 #[derive(Clone, Debug, Default)]
 pub struct Layers {
     crates: BTreeMap<String, Layer>,

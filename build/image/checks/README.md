@@ -69,7 +69,7 @@ that declares no stack is refused for such a function.
 The stack check also proves each core of the chip: `cores.txt` lists every
 core's task stack and interrupt stack, used with its linked bytes or `unused`
 (0 bytes). An unused stack fails the build when the image links a core starter
-(`[core-start]` of `chip.toml`: the HAL's `Cores::start*` and the runtime's
+(`[core-start]` of `chip.toml`: the platform's `Cores::start*` and the runtime's
 generated `_runtime_start_h*`), links storage for it, or routes an interrupt
 to its core; a used secondary core's task stack is sized as the boot hart's,
 from its proven bound or the image's declared size. The stage-two header's
@@ -197,7 +197,7 @@ runtime, and the bootstrap root; it runs with the stack and interrupts
 checks, over their bounds' `reached` inventories. A site belongs to the
 layer of the crate its function's demangled name starts with (the self type
 of `<T as Trait>`): workspace crates by directory (`soc/*/*/pac` is `pac`;
-`soc/*/*/hal` is `hal`; the rest
+the rest
 of `soc/` is `soc`; `portable`, `protocols`, `firmware`), then `core`
 (core, alloc, compiler_builtins), `embassy` (`embassy_*`), `third-party` (every other crate) and `unnamed` (names
 without a crate: `#[no_mangle]` and assembly symbols). An inlined call counts in the function it is inlined into.

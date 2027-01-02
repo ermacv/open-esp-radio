@@ -1,7 +1,7 @@
 //! A load from where nothing lies.
 
 use oer_hil_services_last_boot::{LOADED_AT, PAGE, Window};
-use oer_soc_espressif_esp32s31_hal::system::memory::map;
+use oer_soc_espressif_esp32s31_root::memory::map;
 
 /// A block of the peripherals' space that no unit and no register of the model lies in, and whose
 /// load the bus refuses. SOURCE: HW_S31_REFUSED_ACCESS_20261227.

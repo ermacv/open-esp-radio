@@ -28,14 +28,12 @@ use oer_soc_espressif_esp32s31_composition::{
         restart_chip,
     },
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::{
-    system_timer::SystimerAlarm0, usb_serial_jtag::Found,
-};
 use oer_soc_espressif_esp32s31_platform::{
     Port,
     cores::Cores,
     software_interrupt::{FromCpu2, FromCpu2Irq},
 };
+use oer_soc_espressif_esp32s31_root::{system_timer::SystimerAlarm0, usb_serial_jtag::Found};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::{Handoff, name};

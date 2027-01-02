@@ -59,7 +59,7 @@ pub(crate) fn tell(early: &mut impl EarlyLog, line: &EarlyLine) {
 }
 
 /// Print the task stack's watchpoint, which the runtime's handoff armed on
-/// the stack's bottom word. The HAL reserves watchpoint zero for stack
+/// the stack's bottom word. The platform reserves watchpoint zero for stack
 /// monitoring and respects a debugger's ownership.
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn report_stack_guard(early: &mut impl EarlyLog) {

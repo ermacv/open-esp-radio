@@ -6,7 +6,7 @@
 //! §4.2.2 "Specifying Interrupt Level", §4.5 "CLIC Interrupt Enable",
 //! §4.6 "CLIC Interrupt Attribute" and §4.7 "CLIC Interrupt Input Control".
 //! A line's enable, attributes and trigger are the register model's values,
-//! which the HAL writes by the PAC's generated names; this module holds the
+//! which the block writes by the PAC's generated names; this module holds the
 //! CSR numbers and the arithmetic of a line's control byte.
 #![forbid(unsafe_code)]
 

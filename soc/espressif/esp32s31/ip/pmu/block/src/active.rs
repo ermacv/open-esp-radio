@@ -9,11 +9,11 @@
 //! the one place that names their accessors. Their owner has one of two stages,
 //! each giving its own fields and nothing else:
 //!
-//! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), and a program's while its radio
-//!   is at rest (the HAL's `RunningClocks::harts`), which
+//! - [`Plls`]: the bootstrap's (the root's `Root::into_bootstrap`), and a program's while its radio
+//!   is at rest (the root's `RunningClocks::harts`), which
 //!   sets the state's words, the analog I²C's power among them, and keeps the PLLs it
 //!   runs on powered;
-//! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
+//! - [`Radio`]: the radio domain's (the root's `Root::into_runtime`), which
 //!   powers the front end.
 //!
 //! So the radio cannot change the PLLs' power: its stage has no operation

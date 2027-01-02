@@ -5,7 +5,7 @@ The PAC is the exact model of the hardware, generated from the
 `evidence/`) and its `policy.toml` by the crate's recipe
 ([renderer](../../../../build/registers/model/README.md#the-thin-pac)). It
 holds no logic: every sequence, poll, retry, routing and lifecycle decision
-over it is the HAL's, each vendor step with its `SOURCE:`.
+over it is its blocks' and the root's, each vendor step with its `SOURCE:`.
 
 | File | What it holds |
 | --- | --- |
@@ -26,7 +26,7 @@ over it is the HAL's, each vendor step with its `SOURCE:`.
   transactions no field accessor expresses (a whole-word image, an
   acknowledgement with its proof, a snapshot, a pointer OR, …), each with
   its sources and rendered as one method of its owner; every other write
-  is HAL code over the accessors.
+  is the blocks' code over the accessors.
 - **Ownership.** Each part of the policy is one owner type over its words:
   the interrupt and task sides of a block, the parts of a divided block,
   read-only and `Copy` views and shared blocks. A part that serves an
@@ -46,7 +46,7 @@ slow-clock selection and PHY PWDET circuit mode. The timers of the coexistence
 divide among their users in the block's unit (`ip/espressif/coex`), and the
 policy gives an owner to three of its divisions.
 
-There are no handwritten register modules. The HAL's `root::Root::take`
+There are no handwritten register modules. The root's `Root::take`
 wraps this one claim; `into_bootstrap` and `into_runtime` compose the
 phase-specific owners. The PAC holds no boot or radio sequencing.
 
@@ -54,14 +54,14 @@ A bank of interrupts divides by kind of access. The enable lies with its owner:
 the USB endpoint's, the comparators', a timer group's `InterruptEnable`, the
 MAC's. The raw, status and clear words are one shared part, whose owner is
 `Copy`: the owner's and each handler's value reaches the same words. Which
-clear a handler strobes is its HAL type's to say (`SystimerAlarm0` strobes
+clear a handler strobes is its block's type's to say (`SystimerAlarm0` strobes
 comparator 0's alone). The timer groups and the system timer are units
 (`ip/espressif/timg`, `ip/espressif/systimer`): their crates have the registers
 and divisions, and the PAC their instances, the sources of their interrupts and
 the claim of the divisions that have an owner.
 
 The watchdog partition owns each group's clock/reset word. The groups' registers are given out shut, and that
-word's owner opens a group for its watchdog's stop and for its timer (`oer-soc-espressif-esp32s31-hal`, `Hardware::timg0_alarm`).
+word's owner opens a group for its watchdog's stop and for its timer (`oer-soc-espressif-esp32s31-root`, `Hardware::timg0_alarm`).
 
 `tests/` exercises the generated layouts over host memory; the renderer's
 own tests prove the accessors' behaviour and what they refuse.

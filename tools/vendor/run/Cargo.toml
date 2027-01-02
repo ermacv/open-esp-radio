@@ -20,7 +20,7 @@ oer-ip-espressif-wifi-bb-block = { path = "../../../ip/espressif/wifi-bb/block" 
 oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-family-radio-coex = { path = "../../../soc/espressif/family/radio/coex" }
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../../../soc/espressif/esp32s31/drivers/radio/clocks" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal", features = ["test-support"] }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211", features = ["test-support"] }
 oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../../soc/espressif/family/radio/ieee80211/policy" }
 oer-protocols-ieee80211-transmit-book = { path = "../../../protocols/ieee80211/transmit-book" }

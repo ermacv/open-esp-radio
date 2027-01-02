@@ -16,8 +16,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     known_values, open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},
 };
-use oer_soc_espressif_esp32s31_hal::{analog_i2c, analog_i2c::Address, analog_i2c::Field};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c::{self, Address, Field};
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;

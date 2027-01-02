@@ -6,7 +6,7 @@
 //! with the fields there of a driver that names no register model: the [`brownout`]'s threshold and the [`bias`]
 //! reference's.
 //!
-//! The master and the memory together are the HAL's bus (`peripherals::analog_bus`).
+//! The master and the memory together are the root's bus (`analog_bus`).
 //!
 //! An address is routed by construction: a [`Request`] is made in a const item by
 //! [`routed`] or [`routed_field`], which refuse a block no host serves.

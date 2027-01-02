@@ -24,7 +24,7 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     state::{PhyConfig, PhyState},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature;
 
 #[test]
 fn temperature_partition_matches_all_reviewed_boundaries() {
@@ -56,7 +56,7 @@ fn temperature_partition_matches_all_reviewed_boundaries() {
 
 // The procedure on the journal of register accesses, over the analog
 // master's model: its two field writes against the vendor's, written out
-// as HAL operations on a second journal, the band written in the state,
+// as the blocks' operations on a second journal, the band written in the state,
 // and the record of a write that ran out.
 
 fn state(temperature: i16) -> PhyState {
@@ -76,8 +76,8 @@ fn moved(before: i16, temperature: i16) -> PhyState {
 fn measured(state: &mut PhyState, temperature: i16) {
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature: Temperature::from_celsius(temperature),
-        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
-        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
+        sensor_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To50,
+        next_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To50,
     });
 }
 

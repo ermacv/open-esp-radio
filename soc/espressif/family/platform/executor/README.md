@@ -189,7 +189,7 @@ VALID polls per settle, then up to 16 LO/HI/LO rounds, retaining a
 monotonic floor when other strobes (a preempting context's, or another
 hart's between any two accesses) prevent verification. The binding
 requires the family driver's latch atoms on the platform port's counter owner;
-HAL performs no retry. The latch's owner names its counter's rate (`CounterLatch::RATE`).
+The latch performs no retry. The latch's owner names its counter's rate (`CounterLatch::RATE`).
 
 ## Statics and sources
 
@@ -208,7 +208,7 @@ const contexts.
 The interrupt table uses numeric levels and harts and each part's
 `InterruptSource`, with no vendor enum. Executor start and an alarm
 consume the table token and interrupt part through `Router::bind` or `Rows::bind`.
-Constructors consume owned HAL parts from the reset root; only the PAC root
+Constructors consume owned parts from the chip's root; only the PAC root
 claims hardware.
 
 ## Setup and invariant failures

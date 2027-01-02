@@ -8,7 +8,7 @@
 use crate::rx::gain_calibration::FINE_CODES;
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_protocols_radio_regulatory::QuarterDbm;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature;
 
 use crate::{
     analog::dcode::{ChannelDcodes, DcodePair, Dcodes},
@@ -175,7 +175,7 @@ struct CommonPhyState {
     temperature: Temperature,
     references: TemperatureReferences,
     tracking_gain_base: GainBase,
-    sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
+    sensor_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range,
     /// The cold calibration's results: written whole by it, from
     /// [`crate::calibration::cold::ColdResults::UNMEASURED`] at every
     /// registration.
@@ -236,7 +236,7 @@ pub struct PhyCommonCalibration {
     /// `phy_param[302]`, which the vendor's retained calibration restores and
     /// every registration copies into the tracking temperature.
     pub power_reference_temperature: Temperature,
-    pub sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
+    pub sensor_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range,
     pub rc_result: crate::analog::i2c::RcResult,
     pub filter_dcap: crate::analog::i2c::FilterCodes,
     pub dcode: Dcodes,
@@ -279,8 +279,7 @@ impl PhyState {
                 temperature: Temperature::from_celsius(0),
                 references: TemperatureReferences::ZERO,
                 tracking_gain_base: GainBase::ZERO,
-                sensor_range:
-                    oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+                sensor_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To80,
                 cold: crate::calibration::cold::ColdResults::UNMEASURED,
             },
             wifi: WifiPhyState {

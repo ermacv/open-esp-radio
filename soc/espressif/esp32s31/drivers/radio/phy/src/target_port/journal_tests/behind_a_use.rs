@@ -15,7 +15,7 @@ use oer_ip_espressif_wifi_mac_model::words::{CHANNEL, PRIMARY_PLACE};
 use oer_portable_machine_mmio::hook::Hook as _;
 use oer_portable_machine_model::{Direction, JournalLog, RunInstant};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, saradc, txrf};
+use oer_soc_espressif_esp32s31_root::analog_i2c::{Address, saradc, txrf};
 use oer_soc_espressif_esp32s31_testing_models::analog::command_of;
 use oer_soc_espressif_esp32s31_testing_models::{facts::FromFacts, radio::open_wifi_bus, regions};
 

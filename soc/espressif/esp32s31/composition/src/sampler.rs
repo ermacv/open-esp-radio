@@ -43,7 +43,7 @@ use oer_portable_machine_riscv::clic::HartLevel;
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::Target;
+use oer_soc_espressif_esp32s31_root::timer_group::Target;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
 /// The time between two ticks, within what a sampler runs at.
@@ -567,10 +567,8 @@ mod chip {
     use oer_portable_machine_riscv::OnHart;
     use oer_portable_memory_hand_over::{WakingLatch, WakingRaise, WakingTake};
     use oer_portable_values_bounded::Set;
-    use oer_soc_espressif_esp32s31_hal::{
-        peripherals::timer_group, peripherals::timer_group::AlarmInterrupt,
-        peripherals::timer_group::AlarmOn, peripherals::timer_group::AlarmParts,
-        peripherals::timer_group::Group1,
+    use oer_soc_espressif_esp32s31_root::timer_group::{
+        self, AlarmInterrupt, AlarmOn, AlarmParts, Group1,
     };
     use oer_soc_espressif_family_interrupt_table::{
         Entry, InterruptSource, Leaves, Line, LineByte, Open, SourceNumber,

@@ -26,7 +26,7 @@ use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
 use oer_ip_espressif_i2c_ana_mst_model::AnalogSpace;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 use std::vec::Vec;
 

@@ -3,8 +3,8 @@
 
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::peripherals::cache::{Bus, CacheCounters};
-pub use oer_soc_espressif_esp32s31_hal::peripherals::cache::{DataBus, InstructionBus};
+use oer_soc_espressif_esp32s31_root::{CacheBus, CacheCounters};
+pub use oer_soc_espressif_esp32s31_root::{DataBus, InstructionBus};
 use oer_soc_espressif_family_platform_executor::account::{HartAccount, account_of};
 pub use oer_soc_espressif_family_platform_executor::account::{Spent, Work};
 use oer_soc_espressif_family_platform_executor::idle_of;
@@ -44,7 +44,8 @@ impl HartWindow {
 
     /// A window begins.
     pub fn begins(&mut self) {
-        self.cache.start(Bus::Ibus0.set().union(Bus::Dbus0.set()));
+        self.cache
+            .start(CacheBus::Ibus0.set().union(CacheBus::Dbus0.set()));
         self.begun = read(&self.hart);
     }
 

@@ -3,7 +3,7 @@
 `oer-ip-espressif-tsens-driver`: the sensor off and on, with the moment from
 which it can be read. It names no chip. The unit's block (`../block`) has the words, the ranges and
 the vendor's two waits; a chip gives what the sensor stands on as the block's `Supply`: its clock,
-its reset and the analog side. On the ESP32-S31 it is the HAL's `SensorSupply`.
+its reset and the analog side. On the ESP32-S31 it is the root's `SensorSupply`.
 
 - `TemperatureSensor` is the sensor off with what it stands on: a power-on borrows it. Taking it opens the sensor's clock
   and writes the switch-off once, which shuts it: the words lie in the LP domain, which keeps them over a

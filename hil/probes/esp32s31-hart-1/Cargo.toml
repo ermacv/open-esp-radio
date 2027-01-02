@@ -34,7 +34,7 @@ oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp3
 oer-soc-espressif-esp32s31-layout = { path = "../../../soc/espressif/esp32s31/layout" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }
 oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }

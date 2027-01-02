@@ -10,12 +10,12 @@ use oer_ip_espressif_i2c_ana_mst_block::{
 use oer_portable_machine_mmio::StandsOn;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_hal::system::{boot::BOOT_BUDGET, radio_parts::RadioParts};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::{Placed as MasterPlaced, bbpll, routed};
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{self as lpcon, ClockGate, LowPowerGates};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{
     self as syscon, ClkI2cMstSel160m, ModemGates,
 };
+use oer_soc_espressif_esp32s31_root::{boot::BOOT_BUDGET, radio_parts::RadioParts};
 use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait};
 
 /// The modem's register bus is open as the loader left it: no radio of this image ever closes it.

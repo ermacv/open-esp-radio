@@ -8,7 +8,7 @@ unsafe code and has the values of this chip's start, their waits, each checked a
 budget where it compiles, and the steps (`profile::steps`). What a start says and how it ends is the family's
 ([`oer-soc-espressif-family-platform-bootstrap`](../../family/platform/bootstrap/README.md)).
 LP-fast comes from the tracked chip facts, generated with the register model's
-named source. Neither the HAL nor chip knowledge depends on this crate.
+named source. Neither the root nor chip knowledge depends on this crate.
 
 ## The order
 

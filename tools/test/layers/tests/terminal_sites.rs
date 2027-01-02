@@ -33,7 +33,7 @@ const REASON_ENUMS: &[(&str, &str)] = &[
         "FaultReason",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/radio/domain/transaction.rs",
+        "soc/espressif/esp32s31/root/src/radio/domain/transaction.rs",
         "FaultReason",
     ),
 ];
@@ -41,7 +41,7 @@ const REASON_ENUMS: &[(&str, &str)] = &[
 // Numeric codecs without a reason enum: every numeric arm in their next-boot
 // name decoder is inventoried, including payload/operation subcodes.
 const REASON_DECODERS: &[(&str, &str)] = &[(
-    "soc/espressif/esp32s31/hal/src/radio/domain/transaction/record.rs",
+    "soc/espressif/esp32s31/root/src/radio/domain/transaction/record.rs",
     "report_fault",
 )];
 
@@ -1807,7 +1807,7 @@ fn common_retained_classes_match_the_registry_vocabulary() {
 
 #[test]
 fn free_function_codecs_keep_their_numeric_reason_inventory() {
-    let file = "soc/espressif/esp32s31/hal/src/radio/domain/transaction/record.rs";
+    let file = "soc/espressif/esp32s31/root/src/radio/domain/transaction/record.rs";
     let source = "fn report_fault() { match 2 { 1 => (), 2 => (), _ => () } }";
     let mut scanner = Scanner {
         file,

@@ -7,7 +7,7 @@
 //! one descriptor or a chain, when the unit at the walker's `LAST` may be
 //! given, the tail that re-armed descriptors are linked behind, when the
 //! doorbell is rung, and which lengths the walker must not write. It reads and
-//! writes the hardware only through a [`Port`] of the chip HAL's atoms.
+//! writes the hardware only through a [`Port`] of the unit's atoms.
 //!
 //! The order's state between services is two positions ([`ReceiveList`]):
 //! the oldest descriptor not consumed, and the tail. A service is a
@@ -19,7 +19,7 @@
 //!
 //! An exchange's limits are a value: the unit answers whether its buffer may
 //! leave ([`SingleUnit::exchange`]), changing nothing, with the proof the
-//! HAL's atom takes, or with the value that names what blocks it.
+//! unit's atom takes, or with the value that names what blocks it.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -248,7 +248,7 @@ impl<const N: usize> Completed<N> {
 }
 
 /// A single unit inside the limits of a rebind, made only by
-/// [`SingleUnit::exchange`]: the HAL's rebind atom takes it by value, so a
+/// [`SingleUnit::exchange`]: the unit's rebind atom takes it by value, so a
 /// rebind outside the limits is not a call that can be written, and one proof
 /// serves one rebind of one moment of one service.
 #[derive(Debug, Eq, PartialEq)]
@@ -272,7 +272,7 @@ impl<const N: usize, F: Copy> Exchangeable<N, F> {
 }
 
 /// A completed unit inside the limits of a re-arm in place, made only by the
-/// order after its join or discard: the HAL's re-arm atom takes it by
+/// order after its join or discard: the unit's re-arm atom takes it by
 /// value, once.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Rearmable<const N: usize> {
@@ -287,7 +287,7 @@ impl<const N: usize> Rearmable<N> {
     }
 }
 
-/// The chip HAL's atoms of a receive list of `N` descriptors.
+/// The unit's atoms of a receive list of `N` descriptors.
 ///
 /// Every atom does what it says and answers at once, but the doorbell's two,
 /// which wait their named settle. An atom given its proof cannot refuse.

@@ -60,7 +60,7 @@ oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espres
 oer-ip-espressif-tsens-driver = { path = "../../../ip/espressif/tsens/driver" }
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../../../soc/espressif/esp32s31/drivers/radio/clocks" }
 oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
 oer-soc-espressif-esp32s31-board = { path = "../../../soc/espressif/esp32s31/board" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }

@@ -15,15 +15,14 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::Flash;
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{
-        bus_monitor::BusMonitorClock,
-        crypto_clocks::{CryptoClocks, CryptoSource},
-    },
-    system::{boot::RunningClocks, radio_parts::RadioParts, root::CoreVoltageParts},
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BusMonitorClock, CryptoClocks, CryptoSource,
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{ClockGate, Share, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block::Drive;
+use oer_soc_espressif_esp32s31_root::{
+    CoreVoltageParts, boot::RunningClocks, radio_parts::RadioParts,
+};
 
 /// Who may run from the 160 MHz reference: nobody does here but the loop.
 type Radio = Share<node::Reference160, holder::Radio>;

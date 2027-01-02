@@ -78,9 +78,9 @@ fn a_key_that_nobody_knows_is_refused_at_every_depth() {
             "bootstrap",
         ),
         (
-            json!({ "panic-budget": { "runtime": { "haal": 1 } } }),
-            "haal",
-            "hal",
+            json!({ "panic-budget": { "runtime": { "socc": 1 } } }),
+            "socc",
+            "soc",
         ),
         (
             json!({ "instrumentation": ["traces"] }),

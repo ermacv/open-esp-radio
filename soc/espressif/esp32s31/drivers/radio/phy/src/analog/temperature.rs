@@ -25,7 +25,7 @@
 mod journal_tests;
 mod procedure;
 
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range, Temperature};
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{Code, Range, Temperature};
 pub use procedure::selected_from;
 pub(crate) use procedure::temperature;
 

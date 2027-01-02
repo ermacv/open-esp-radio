@@ -11,10 +11,7 @@ use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_psram::{
     self as psram, MemoryPllAnalog, PsramDevices, PsramStartFailure, Unclocked, WayBack,
 };
-use oer_soc_espressif_esp32s31_hal::system::{
-    boot::{self, BootClockTree, PsramParts},
-    radio_parts::RadioParts,
-};
+use oer_soc_espressif_esp32s31_root::{boot::{self, BootClockTree, PsramParts}, radio_parts::RadioParts};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::Placed as MasterPlaced;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CPLL;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{self as lpcon, ClockGate, LowPowerGates};
@@ -69,11 +66,11 @@ struct Clocked;
 
 impl StandsOn<master::Master, Clocked> for MasterPlaced {}
 
-/// The analog master's clock, on; its end switches it off. The HAL's own of the bootstrap is made of the
+/// The analog master's clock, on; its end switches it off. The root's own of the bootstrap is made of the
 /// same two words, which a program has among its radio's.
 struct AnalogMasterOn<'a>(&'a mut RadioClocks);
 
-type RadioClocks = oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioClockPeripherals;
+type RadioClocks = oer_soc_espressif_esp32s31_root::radio_parts::RadioClockPeripherals;
 
 impl<'a> AnalogMasterOn<'a> {
     fn of(clocks: &'a mut RadioClocks) -> Self {

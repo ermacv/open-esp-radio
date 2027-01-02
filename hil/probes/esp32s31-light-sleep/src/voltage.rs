@@ -5,7 +5,7 @@ use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_drivers_automatic_voltage::{
     self as automatic_voltage, AutomaticVoltage, Devices, LoopDistance,
 };
-use oer_soc_espressif_esp32s31_hal::system::{boot::BOOT_BUDGET, root::CoreVoltageParts};
+use oer_soc_espressif_esp32s31_root::{CoreVoltageParts, boot::BOOT_BUDGET};
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 
 use crate::image::VoltageShare;

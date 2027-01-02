@@ -19,14 +19,6 @@ use oer_soc_espressif_esp32s31_composition::start::{First, Hart0, SystemClock};
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{self as driver, MacRaise, mac_hand_over};
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::EccClock;
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    Ecc, EccMemories, EccParts, EccPlacement, EccSupply, split,
-};
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
-    AlarmInterrupt, AlarmParts, Group0,
-};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
 use oer_soc_espressif_esp32s31_ieee80211 as shared;
 #[cfg(all(feature = "access-point", not(feature = "station-and-access-point")))]
 use oer_soc_espressif_esp32s31_ieee80211::access_point as role;
@@ -34,8 +26,14 @@ use oer_soc_espressif_esp32s31_ieee80211::access_point as role;
 use oer_soc_espressif_esp32s31_ieee80211::station as role;
 #[cfg(feature = "station-and-access-point")]
 use oer_soc_espressif_esp32s31_ieee80211::station_and_access_point as role;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::EccClock;
 use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_platform::{LinePend, PendLines};
+use oer_soc_espressif_esp32s31_root::ecc::{
+    Ecc, EccMemories, EccParts, EccPlacement, EccSupply, split,
+};
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioParts;
+use oer_soc_espressif_esp32s31_root::timer_group::{AlarmInterrupt, AlarmParts, Group0};
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::account::in_handler;
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};

@@ -18,7 +18,7 @@ pub use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
 pub use oer_soc_espressif_esp32s31_drivers_radio_session::PassFailed;
 
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::StopRecord;
-use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
+use oer_soc_espressif_esp32s31_root::layouts::WifiRxDmaDescriptorControl;
 
 /// How many, and what was seen at the last.
 pub type OwnStops = StopRecord<WifiRxDmaDescriptorControl, PassFailed>;

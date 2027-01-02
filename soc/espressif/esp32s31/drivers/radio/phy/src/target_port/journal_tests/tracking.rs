@@ -58,7 +58,7 @@ const THRESHOLD: u16 = 30;
 /// The state's temperature, as a value.
 fn temperature_of(
     state: &PhyState,
-) -> oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature {
+) -> oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature {
     state.temperature()
 }
 
@@ -66,7 +66,7 @@ fn temperature_of(
 /// over `state`: the RFPLL at a shift of 15, the TX power at 10, each
 /// calibration branch at `calibration`.
 fn vendor_decided(state: &PhyState, measured: Measured, calibration: u16) -> Decided {
-    use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
+    use oer_soc_espressif_esp32s31_root::temperature_sensor::TemperatureShift;
     let inputs =
         state.tracking_inputs(&measured, oer_portable_time_values::Instant::from_micros(0));
     let at = |shift: TemperatureShift, threshold: u16| {
@@ -219,7 +219,7 @@ impl<'l, A: Answers> PhyGrantProtectPort for Grant<'l, A> {
 fn results(
     state: &PhyState,
 ) -> (
-    [oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature; 3],
+    [oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature; 3],
     crate::analog::dcode::Dcodes,
     [crate::TransmitDcPoints; 3],
     crate::rx::gain_calibration::PhyRxGainTables,
@@ -271,9 +271,11 @@ fn over<A: Answers, T>(
 /// The temperature `celsius`, as a sensor read gives it.
 const fn at(celsius: i16) -> crate::PhyTemperatureOutcome {
     crate::PhyTemperatureOutcome {
-        temperature: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(celsius),
-        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+        temperature: oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(
+            celsius,
+        ),
+        sensor_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To80,
+        next_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To80,
     }
 }
 
@@ -566,7 +568,7 @@ fn both_branches_trace_the_vendor_s_order() {
     let [temperature, common, transmit] = ours
         .state
         .calibration_references()
-        .map(oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::celsius);
+        .map(oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::celsius);
     assert_eq!((common, transmit), (0, 0), "the decided 0");
     assert_eq!(temperature, WARM, "the channel's reading");
 }
@@ -589,7 +591,7 @@ fn the_transmit_branch_s_reference_is_the_temperature_that_decided_it() {
     let [temperature, _, transmit] = ran
         .state
         .calibration_references()
-        .map(oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::celsius);
+        .map(oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::celsius);
     assert_eq!(temperature, WARM, "the channel's reading");
     assert_eq!(transmit, 0, "the deciding temperature");
 }
@@ -1366,7 +1368,7 @@ fn power_gain_base(state: &PhyState) -> crate::tx::gain::GainBase {
     .gain_base
 }
 
-/// `phy_txpwr_cal_track_new` for Wi-Fi written out as HAL operations: the
+/// `phy_txpwr_cal_track_new` for Wi-Fi written out as the blocks' operations: the
 /// BBPLL calibration on; `phy_wifi_set_tx_gain_new`'s grant, force, the 32
 /// records of Wi-Fi's bank from the table memory's base, release and
 /// grant released; the BBPLL calibration off (SOURCE: libphy, Blobray
@@ -1459,9 +1461,7 @@ fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
     assert_eq!(parameters.previous_tracking_gain_base, gain_base);
     assert_eq!(
         parameters.previous_tracking_temperature,
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(
-            60
-        )
+        oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(60)
     );
 }
 
@@ -1642,9 +1642,7 @@ fn the_rfpll_corrects_in_the_vendor_order() {
         ours.state
             .rfpll_tracking_request(TUNED)
             .reference_temperature,
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(
-            40
-        )
+        oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(40)
     );
     assert_eq!(*ours.state.record(), crate::record::PhyRecord::CLEAN);
 }
@@ -1681,9 +1679,7 @@ fn an_rfpll_not_due_touches_no_hardware() {
         ran.state
             .rfpll_tracking_request(TUNED)
             .reference_temperature,
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(
-            0
-        )
+        oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(0)
     );
 }
 
@@ -1740,9 +1736,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
         ours.state
             .rfpll_tracking_request(TUNED)
             .reference_temperature,
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(
-            0
-        )
+        oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(0)
     );
 }
 
@@ -1815,9 +1809,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
         ours.state
             .rfpll_tracking_request(TUNED)
             .reference_temperature,
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(
-            40
-        )
+        oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(40)
     );
 }
 

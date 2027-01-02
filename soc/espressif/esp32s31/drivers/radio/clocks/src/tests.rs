@@ -33,7 +33,7 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
 fn the_macs_reset_is_its_own_line() {
     use oer_ip_espressif_wifi_mac_block::registers::resets;
     use oer_portable_machine_mmio::{At, ResetBy};
-    use oer_soc_espressif_esp32s31_hal::instances::{ModemSyscon, WifiMac};
+    use oer_soc_espressif_esp32s31_root::instances::{ModemSyscon, WifiMac};
     fn held<L, P: ResetBy<resets::Mac, L>>() {}
     held::<WifiMacLine<'_, At<ModemSyscon>>, At<WifiMac>>();
 }

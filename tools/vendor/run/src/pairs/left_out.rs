@@ -9,7 +9,7 @@ use oer_analysis_journal_run::planes::Time;
 use oer_ip_espressif_i2c_ana_mst_model::ReadWrite;
 use oer_portable_machine_model::{Direction, Region};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Address;
 
 use super::Step;
 

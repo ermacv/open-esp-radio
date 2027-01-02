@@ -8,7 +8,7 @@
 //! This crate turns a cold radio owner into a registered calibration epoch,
 //! tracks it, and closes RF while the registration stays. It deliberately has no dependency on
 //! `esp-wifi-sys`, vendor archives, or a radio/Wi-Fi ROM ABI. The PAC's partition comes
-//! from the HAL, and [`registers`] is made of it; protocol roles and executors
+//! from the root, and [`registers`] is made of it; protocol roles and executors
 //! live above this layer.
 //!
 //! Start with [`PhyConfig`] and the registration state machine. The PHY has

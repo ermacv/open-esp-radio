@@ -129,7 +129,7 @@ fn no_product_package_takes_test_support() {
     for from in [
         Role::Facts,
         Role::Pac,
-        Role::Hal,
+        Role::Root,
         Role::HardwareDriver,
         Role::ChipAdapter,
         Role::CoreSidePolicy,
@@ -156,8 +156,8 @@ fn no_product_package_takes_test_support() {
     ));
     assert!(!role_allows(
         Role::TestSupport,
-        Role::Hal,
-        "soc/espressif/esp32s31/hal"
+        Role::Root,
+        "soc/espressif/esp32s31/root"
     ));
 }
 
@@ -165,7 +165,7 @@ fn no_product_package_takes_test_support() {
 fn a_test_support_edge_or_feature_outside_tests_is_refused() {
     let workspace = toml::Value::Table(toml::Table::new());
     let role_of = |name: &str| (name == "support").then_some(Role::TestSupport);
-    let hal = "soc/espressif/esp32s31/hal";
+    let hal = "soc/espressif/esp32s31/root";
     let breaches = |path: &str, source: &str| {
         let manifest: toml::Value = toml::from_str(source).expect("manifest");
         test_support_breaches(path, &manifest, &workspace, role_of)
@@ -220,7 +220,7 @@ below = { path = "b", features = ["test-support"] }
 below = { path = "b", features = ["test-support"] }
 "#
         ),
-        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/root: below is taken with test-support"]
     );
     assert_eq!(
         breaches(
@@ -235,8 +235,8 @@ below = { path = "b" }
 "#
         ),
         [
-            "soc/espressif/esp32s31/hal: default contains test-support",
-            "soc/espressif/esp32s31/hal: feature host enables below/test-support"
+            "soc/espressif/esp32s31/root: default contains test-support",
+            "soc/espressif/esp32s31/root: feature host enables below/test-support"
         ]
     );
     let inherited = toml::Value::Table(
@@ -247,7 +247,7 @@ below = { path = "b" }
         toml::from_str("[build-dependencies]\nbelow = { workspace = true }").expect("manifest");
     assert_eq!(
         test_support_breaches(hal, &manifest, &inherited, role_of),
-        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/root: below is taken with test-support"]
     );
     // A host tool and a test-support package take a dependency's
     // test-support; a product package with the same entry does not.
@@ -268,7 +268,7 @@ below = { path = "b", features = ["test-support"] }
     assert!(breaches("portable/machine/model", takes).is_empty());
     assert_eq!(
         breaches(hal, takes),
-        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/root: below is taken with test-support"]
     );
     assert_eq!(
         breaches("portable/machine/mmio", takes),
@@ -473,7 +473,7 @@ fn features_reaching(
 /// ([`reaches_the_image`]).
 #[test]
 fn the_hals_host_constructors_are_reached_only_by_tests() {
-    const HAL: &str = "oer-soc-espressif-esp32s31-hal";
+    const HAL: &str = "oer-soc-espressif-esp32s31-root";
     const FEATURE: &str = "test-support";
     let root = root();
     let image = ImageTarget::of(&root);

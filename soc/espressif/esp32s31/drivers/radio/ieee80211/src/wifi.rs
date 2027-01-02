@@ -73,7 +73,7 @@ use oer_protocols_ieee80211_transmit_book::{
 };
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
 use oer_protocols_radio_regulatory::PowerLimits;
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
 pub mod radio;
 
@@ -158,8 +158,8 @@ impl<
     /// # };
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 16, size 128, floor 56,
-    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
+    /// #     Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 16, size 128, floor 56,
+    /// #         placed by oer_soc_espressif_esp32s31_root::dma_static in block "doc_side",
     /// #         for oer_portable_memory_placement::Program;
     /// # }
     /// # struct Port;
@@ -195,8 +195,8 @@ impl<
     /// # };
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 16, size 128, floor 56,
-    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
+    /// #     Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 16, size 128, floor 56,
+    /// #         placed by oer_soc_espressif_esp32s31_root::dma_static in block "doc_side",
     /// #         for oer_portable_memory_placement::Program;
     /// # }
     /// # struct Port;

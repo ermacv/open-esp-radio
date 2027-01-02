@@ -3,7 +3,7 @@
 A walker that writes descriptors by their links and stops at a zero link
 (the ESP32-S31's Wi-Fi receive DMA is one) leaves its driver a list to keep
 in ring order. This crate decides that order, over a `Port` of the chip
-HAL's atoms, and nothing about what is done with a frame:
+unit's atoms, and nothing about what is done with a frame:
 
 - which units the walker completed since the last service, single or chain,
   from one cursor read (`Walk`);
@@ -24,7 +24,7 @@ the walker's list has `N − 1`, so nothing is taken as completed, and the servi
 that the chain's completion pends reads the pair of one moment.
 
 A single unit's exchange for a spare is a value: `SingleUnit::exchange`
-answers, changing nothing, with the proof the HAL's rebind atom takes
+answers, changing nothing, with the proof the unit's rebind atom takes
 (`Exchangeable`) or with what blocks it (`RebindBlocked`). A chain's join is
 one too: `ChainUnit::fit::<L>` answers with the proof whose join into a place
 of `L` bytes cannot refuse, or with what refuses (`CopyRefused`), the unit
@@ -43,7 +43,7 @@ The walker follows links and writes over a descriptor whose word reads
 completed: a ring closed by a link from its last descriptor to its first is
 written round over frames not yet served (`HW_RX_CLOSED_RING_LAPS_20261129`).
 So the list is not closed. What stops the walker is the zero link of its
-tail, and that is what makes the release proofs of the HAL's atoms true.
+tail, and that is what makes the release proofs of the unit's atoms true.
 
 ## One descriptor held back
 

@@ -5,7 +5,7 @@
 [repository layout](../../../docs/repository-layout.md) from the workspace
 manifests and sources: package names, the unsafe boundary, the sans-IO lint
 catalogue, layer roles and their dependencies, protocol isolation, and the
-HAL's atoms. Every rule has synthetic cases beside it. A rule whose cases
+root's atoms. Every rule has synthetic cases beside it. A rule whose cases
 are trees of files reads through the tree its caller passes, an
 `oer-host-os-files` `FileSystem`: the checkout through `Host`, a synthetic
 tree through `Memory`, so no case writes a file. Dependency rules read
@@ -36,11 +36,12 @@ network's Ethernet contract its two codecs.
 | `Facts` | a family's `registers/*`, `starts`, `stage-two` and `memory-map`, a chip's `layout` and `knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
-| `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
-| `IpDriver` | a chip's `drivers/*` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
-| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/clocks` and `drivers/radio/phy` | HAL, blocks, units, their orders and their drivers, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
+| `ChipPlatform` | a chip's `platform` | PAC, units, blocks, facts, platform contracts, portable, hardware access |
+| `Root` | a chip's `root` | PAC, a chip's platform, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
+| `IpDriver` | a chip's `drivers/*` | blocks, units, facts, family hardware drivers, portable, hardware access; no root |
+| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/clocks` and `drivers/radio/phy` | root, blocks, units, their orders and their drivers, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
 | `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units, their orders and their drivers, and chip adapters |
-| `ChipOperation` | a chip's `sleep` | HAL, a chip's drivers on blocks, blocks, units and their orders, family hardware drivers, facts, portable, hardware access; no PAC, no radio's driver, no protocol, no platform. A composition, an application's start and an image stand on it, and no radio |
+| `ChipOperation` | a chip's `sleep` | root, a chip's drivers on blocks, blocks, units and their orders, family hardware drivers, facts, portable, hardware access; no PAC, no radio's driver, no protocol, no platform. A composition, an application's start and an image stand on it, and no radio |
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
 | `Platform` | a family's `platform/*`, a chip's `board` | platform, platform contracts, family hardware drivers, unit orders, facts, shared vocabulary, portable, hardware access |
@@ -86,13 +87,13 @@ computer while a crate of the chip is built, and
 it.
 
 Roles outside this table keep their own rules. The backend rule holds for
-facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
+facts, PAC, root, drivers, adapters, platform, platform contracts, observation
 contracts and protocol models: no normal path, direct or transitive, reaches a
 protocol core, runtime or core-side policy. Only `Composition` assembles
 runtimes with backends.
 
 `portable/time/contracts/settle`, the one busy-wait a driver may make, is hardware code's: a
-unit's block and driver, a chip's HAL, blocks, drivers and models, the family's `boot`, drivers and radio
+unit's block and driver, a chip's root, blocks, drivers and models, the family's `boot`, drivers and radio
 crates, the probes and `portable/time/model` may depend on it, and so may a host
 tool (role `Tool`), which lends a settle counter to the hardware code it runs on
 the host (`tools/vendor/run`) and reaches no image; no other package does, a
@@ -119,7 +120,7 @@ member's manifest:
   optional edge is refused too. A host tool reaches no image and takes
   the edge plainly (`analysis/journal-run`, whose bus records a
   run onto the journal, and `tools/vendor/run`, which runs our procedure
-  and the vendor's over the HAL's models);
+  and the vendor's over the blocks' models);
 - outside the host tools (role `Tool`), the test-support packages
   (role `TestSupport`) and the radios of a test (`protocols/<protocol>/testing/radios`), a dependency's `test-support` feature is enabled
   only by a dev-dependency or by the package's own `test-support` feature:
@@ -128,7 +129,7 @@ member's manifest:
   Both kinds are built for the host alone; the tools that take a
   dependency's `test-support` are `build/registers/model-rendered` (a
   build-dependency), `analysis/journal-run` (`portable/machine/mmio`'s, the
-  hook its bus calls) and `tools/vendor/run` (the HAL's and
+  hook its bus calls) and `tools/vendor/run` (the root's and
   `portable/machine/mmio`'s), and `portable/machine/model` takes `portable/machine/mmio`'s,
   the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
   passes over the host tools for the same reason.
@@ -172,7 +173,7 @@ says behind `correct: ` why it stays (`the_rule_lists_name_their_removers`).
 
 ## Deviation lists
 
-An edge, inclusion or HAL file that the tree still has against a rule is
+An edge, inclusion or file of the root that the tree still has against a rule is
 listed with the change that removes it. A new entry and an entry whose edge
 is gone both fail, so every list only shrinks:
 
@@ -184,7 +185,7 @@ is gone both fail, so every list only shrinks:
   (`hil/images`, `hil/probes`, `examples`) from any other root;
 - `WAITING_DEVIATIONS`: files of a protocol package that must not wait and
   still does;
-- `HAL_DECISIONS`: HAL files and directories that decide, by production
+- `ROOT_DECISIONS`: files and directories of the root that decide, by production
   lines;
 - `OUTSIDE_MIRI`: the packages below the unsafe boundary whose tests CI does
   not run under Miri, each with why (`print_the_packages_miri_runs`, ignored,
@@ -277,7 +278,7 @@ are outside this rule; it does not inspect third-party dependency closures.
 
 | Package | Allowed home or role |
 | --- | --- |
-| `embassy-futures` | All except wire, cipher, core, core-side policy, facts, PAC and HAL |
+| `embassy-futures` | All except wire, cipher, core, core-side policy, facts, PAC and root |
 | `embassy-sync` | None |
 | `embassy-time`, `embassy-time-driver` | None |
 | `bt-hci` | None |
@@ -373,7 +374,7 @@ lists each hardware-level reset or panic. The
 InvalidHart proof is conditional on the stated rev0 model, correct CSR
 observation and intact code/data. It proves no radio event ordering.
 
-Reset owners are admitted explicitly: HAL, chip composition, staged runtime,
+Reset owners are admitted explicitly: the chip's platform, chip composition, staged runtime,
 staged bootstrap, executor and the image containing the site. An ordinary driver
 or sans-IO source cannot gain an owner merely by adding a registry entry.
 
@@ -398,8 +399,8 @@ Site kinds cover:
   packages, including executor failure reporters. `[nonterminal]` can contain reviewed parser/frame
   resets which return normally; these use the same stable key format, each
   needs a reason and must still exist.
-- `reset-trigger`: HAL system-reset requests and the typed PAC reset strobe
-  used by HAL and the isolated facts image.
+- `reset-trigger`: the platform's system-reset requests and the typed PAC reset strobe
+  used by it and the isolated facts image.
 - `retained-reason`, `retained-code`, `retained-slot`: runtime, PHY
   and HIL reason catalogues, numeric decoder arms (including
   payload subcodes), retained slots and the facts image's `.noinit` slot.
@@ -422,7 +423,7 @@ regenerate classifications without checking their cause and owner.
 ## Scans of production code
 
 Each scan reads the production modules of its packages from their crate
-roots, as the HAL scan below does, and compares what it finds with its list:
+roots, as the root scan below does, and compares what it finds with its list:
 
 - `protocol_cores_never_wait_outside_their_tests`: the identifiers `async`,
   `Future`, `Poll`, `Waker` and `Context` in every package under
@@ -431,8 +432,8 @@ roots, as the HAL scan below does, and compares what it finds with its list:
   (`CONTRACTS_THAT_WAKE`; `must_not_wait`): the set
   is computed, so a new core is covered when it appears;
   `WAITING_DEVIATIONS` lists the files that still wait.
-- `hal_code_that_decides_is_listed_and_only_shrinks`: the production lines
-  of each `HAL_DECISIONS` entry, a file or a directory whose production files
+- `root_code_that_decides_is_listed_and_only_shrinks`: the production lines
+  of each `ROOT_DECISIONS` entry, a file or a directory whose production files
   count together; under `radio/ieee80211/dma/`, whose files the MAC's unit has,
   every production file would be an entry of its own, so none comes back.
 - `library_code_holds_no_trait_object`: the keyword `dyn` in every package
@@ -443,20 +444,20 @@ roots, as the HAL scan below does, and compares what it finds with its list:
   (`BOOL_TRAIT_METHODS`). A `Result<bool, _>`, a free function and an
   `impl` are not taken.
 - `an_operation_of_the_radio_is_written_over_its_places`: each function of the
-  HAL and of the radio's drivers that names the chip's places alone, by
+  root and of the radio's drivers that names the chip's places alone, by
   `ChipPlaces` or by a type whose places are left out (`CHIP_ALONE`). Such a
   function does not run over a journal, and no other test would tell. The
   listed ones hand on a partition and access no register. A name brought in by
   a glob, a type inside a body and a function made by a macro are not seen.
 
-## HAL atoms
+## Atoms of the root and the platform
 
-`hal_production_code_gains_no_waits_or_sequences` scans the production
-modules of `oer-soc-espressif-esp32s31-hal` and `oer-soc-espressif-esp32s31-platform` from their crate roots and counts, per file, the
+`the_root_and_the_platform_gain_no_waits_or_sequences` scans the production
+modules of `oer-soc-espressif-esp32s31-root` and `oer-soc-espressif-esp32s31-platform` from their crate roots and counts, per file, the
 identifiers `async`, `await`, `Poll`, `Waker`, `poll_fn`, `loop`,
 `spin_loop`, `Instant`, `BootWait` and any identifier containing
 `deadline`. Each file with markers is listed with its exact count in
-`HAL_MARKERS_IN_ATOMS`, with what a review found
+`MARKERS_IN_ATOMS`, with what a review found
 each marker to be (a terminal halt, a scope that awaits its caller's body and waits for
 nothing itself). A new file, a higher count, a lower
 count and a stale entry all fail.
@@ -473,5 +474,5 @@ The scan is lexical and proves no absence of sequences:
   series and a series that branches on a read value look alike;
 - reference counts, membership and first/last-client policy carry no marker.
 
-The rule therefore stops new waiting code in the HAL; which code is an atom
+The rule therefore stops new waiting code in the root; which code is an atom
 remains a review question ([architecture](../../../docs/architecture.md#layers)).

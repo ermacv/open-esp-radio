@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn a_panic_site_is_named_by_its_function() {
         let site = |caller: &str, site| PanicSite {
-            class: "hal".into(),
+            class: "soc".into(),
             caller: caller.into(),
             site,
             entry: "core::panicking::panic_fmt".into(),

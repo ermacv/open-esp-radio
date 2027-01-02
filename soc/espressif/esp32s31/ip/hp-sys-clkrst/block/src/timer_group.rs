@@ -264,7 +264,7 @@ impl<P: Placement, W: BorrowMut<HpSysClkrstTimg0<P>>> StandsOn<gates::Timg0, Tim
 impl<P: Placement> StandsOn<gates::Timg1, TimerGroup1Open<'_, P>> for At<instances::Timg1> {}
 // With its timer 0 taken a group is open until its taker shuts it. The timer lies in an interrupt's
 // entry and with a level's task, where no proof can be lent, so its words go by value: `ShutAlarm` of
-// the HAL has them out of their shut state and back, and shuts the group for all of them alone.
+// the root has them out of their shut state and back, and shuts the group for all of them alone.
 impl<P: Placement> StandsOn<gates::Timg0, TimerGroup0Running<P>> for At<instances::Timg0> {}
 impl<P: Placement> StandsByStates<gates::Timg0, TimerGroup0Running<P>> for At<instances::Timg0> {}
 impl<P: Placement> StandsOn<gates::Timg1, TimerGroup1Running<P>> for At<instances::Timg1> {}

@@ -11,7 +11,7 @@ use oer_portable_machine_mmio::{At, Places, Reaches, ResetBy, StandsByStates, St
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
     WifiBusHeld, WifiHeld, WifiMacLine, places::ClockPlaces,
 };
-use oer_soc_espressif_esp32s31_hal::{instances, layouts::DmaWindow};
+use oer_soc_espressif_esp32s31_root::{instances, layouts::DmaWindow};
 
 use crate::registers::WithMac;
 

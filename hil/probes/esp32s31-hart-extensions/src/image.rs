@@ -26,8 +26,8 @@ use oer_soc_espressif_esp32s31_composition::{
     secondary::{OnHart1, Wake1},
     start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_platform::software_interrupt::{FromCpu2, FromCpu2Irq};
+use oer_soc_espressif_esp32s31_root::system_timer::SystimerAlarm0;
 use oer_soc_espressif_family_interrupt_table::{Leaves, Line};
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 

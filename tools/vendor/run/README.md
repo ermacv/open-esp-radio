@@ -525,4 +525,4 @@ Its exit code is a comparison's.
 
 A comparison opens its own procedure in the PHY crate (`pub`, re-exported at
 the crate's root), whose argument `&mut impl SharedPhyContext` only the
-holder of the PHY's state right, or the HAL's journal, is lent.
+holder of the PHY's state right, or the blocks' journal, is lent.

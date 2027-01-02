@@ -568,11 +568,12 @@ fn the_program_writes_the_temperature_it_read() {
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
         state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
-            temperature: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(read.celsius().wrapping_add(7)),
-            sensor_range:
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-            next_range:
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+            temperature:
+                oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(
+                    read.celsius().wrapping_add(7),
+                ),
+            sensor_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To80,
+            next_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To80,
         });
         channel::<_, _, _>(
             timer,

@@ -13,8 +13,8 @@ use oer_portable_machine_riscv::{HartCycles, interrupt_free};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_composition::crypto::ShaEngine;
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::ShaClock;
-use oer_soc_espressif_esp32s31_hal::peripherals::sha::{
+use oer_soc_espressif_esp32s31_root::ShaClock;
+use oer_soc_espressif_esp32s31_root::sha::{
     Accelerator, BlockWords, ShaPlacement, ShaPolled, ShaSupply, State, StateWords, Supplied as _,
     Supply as _,
 };

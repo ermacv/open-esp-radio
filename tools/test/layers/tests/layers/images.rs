@@ -157,7 +157,7 @@ fn a_chip_is_named_by_a_path_and_not_by_a_comment() {
     for (source, names) in [
         ("use oer::esp32s31::Chip;", true),
         ("use oer::{esp32s31::{Chip}, time};", true),
-        ("fn f() { oer_soc_espressif_esp32s31_hal::go() }", true),
+        ("fn f() { oer_soc_espressif_esp32s31_root::go() }", true),
         ("// On the esp32s31.\nuse oer::time;", false),
         ("const CHIP: &str = \"esp32s31\";", false),
     ] {

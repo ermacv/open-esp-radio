@@ -14,7 +14,7 @@
 #[cfg(feature = "second-hart")]
 use oer_soc_espressif_esp32s31_composition::secondary;
 use oer_soc_espressif_esp32s31_composition::start::{Alarm0, Wake0};
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm1;
+use oer_soc_espressif_esp32s31_root::system_timer::SystimerAlarm1;
 
 #[cfg(feature = "console")]
 pub mod console;
@@ -74,5 +74,5 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wake1: Wake1Token = secondary::Wake1 => secondary::Wake1::enter, line 40, context app, hart 1, Rest;
     #[cfg(feature = "second-hart")]
     /// Hart 1's executor's alarm (system timer comparator 0).
-    alarm1: Alarm1Token = secondary::Alarm1<oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0> => secondary::Alarm1::enter, line 42, context app, hart 1, Hardware;
+    alarm1: Alarm1Token = secondary::Alarm1<oer_soc_espressif_esp32s31_root::system_timer::SystimerAlarm0> => secondary::Alarm1::enter, line 42, context app, hart 1, Hardware;
 }

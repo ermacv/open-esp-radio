@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::{
     phy::PhyRate,
     signal::{HeSuSigA1, HeSuSigA2, HtSig},
 };
-use oer_soc_espressif_esp32s31_hal::layouts::{
+use oer_soc_espressif_esp32s31_root::layouts::{
     WifiRxControlPrefix, WifiRxControlTail, wifi_rx_control_prefix::bb_format::BbFormat,
 };
 

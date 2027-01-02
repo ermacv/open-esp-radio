@@ -37,7 +37,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::with_mac_parts;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::{
     MacColdStartConfig, MacDelayEntropy, Started,
 };
-use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_root::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::left_out::{Gone, left_out};
@@ -527,7 +527,7 @@ pub(super) const GONE: [Gone; 36] = {
 ///    `HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
 ///    `HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226`,
 ///    `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`. No step of this pair shows it, for it publishes no
-///    ring: the HAL's test of the whole start does
+///    ring: the block's test of the whole start does
 ///    (`the_start_makes_each_operation_once_in_its_order`).
 /// 5. **Two words shared with the PHY** ([`word::SHARED`]) are written by the
 ///    block's reset (`WifiOn::first_reset`), which clears them. SOURCE:

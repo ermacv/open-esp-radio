@@ -22,7 +22,7 @@ use oer_portable_values_counter::Reading;
 use crate::places::MacPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiHeld;
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::{
+use oer_soc_espressif_esp32s31_root::radio_parts::{
     MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
 };
 

@@ -8,7 +8,7 @@ use oer_ip_espressif_systimer_access_order::{
 use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::SystemClock;
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{SystimerAlarm1, SystimerTarget1};
+use oer_soc_espressif_esp32s31_root::system_timer::{SystimerAlarm1, SystimerTarget1};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
 /// How often the alarm came since it was armed, and the low word of the counter at the last time. The handler writes

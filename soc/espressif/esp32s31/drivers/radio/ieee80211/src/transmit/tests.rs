@@ -1,5 +1,5 @@
 //! The transmit device over the journal of register accesses, the MAC's
-//! queues answered by the HAL's model of them: how an aggregate's frames are
+//! queues answered by the unit's model of them: how an aggregate's frames are
 //! linked, what a chain's end reads as, what an anomaly does, and what the MAC's reset ends.
 
 extern crate std;
@@ -37,7 +37,7 @@ use oer_protocols_ieee80211_wire::phy::{
     PpduBandwidth, SpatialStreams,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntry;
+use oer_soc_espressif_esp32s31_root::layouts::WifiTxMetadataEntry;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// The placement of these tests' MAC: the journal over the queues' model.
@@ -82,8 +82,8 @@ macro_rules! stock {
     ($count:literal) => {{
         oer_portable_memory_placement::own_series! { Series; }
         oer_portable_memory_dma::arena! {
-            Tx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count $count, size 192, floor 56,
-                placed by oer_soc_espressif_esp32s31_hal::dma_static in block "transmit_test",
+            Tx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count $count, size 192, floor 56,
+                placed by oer_soc_espressif_esp32s31_root::dma_static in block "transmit_test",
                 for oer_portable_memory_placement::Own<Series>;
         }
         $crate::transmit::tests::Stock::<Tx, { $count * $crate::transmit::tests::SIZE }>::claim()

@@ -13,7 +13,7 @@
 //! - only a [`Released`], the claim that the hardware no longer reads or
 //!   writes the buffer, gives a handle back ([`Arena::reclaim`]). Its one
 //!   constructor, [`Released::assume`], is `unsafe` and made from the index
-//!   and the span: each kind of release is one HAL atom that observed it,
+//!   and the span: each kind of release is one atom of a block that observed it,
 //!   cites its stand record and spends its observation by value.
 //!
 //! The CPU's bytes of a buffer are the [`Span`] its handle holds: the
@@ -22,7 +22,7 @@
 //! begins below the floor (`FLOOR`, 64 for receive: the metadata's fixed
 //! prefix and tail, which the hardware shares, never lie under a slice). What
 //! lies below the floor of a held buffer is copied out by volatile reads
-//! ([`Arena::floor`]), and the HAL reads its fields from the copy through its
+//! ([`Arena::floor`]), and the block reads its fields from the copy through its
 //! generated layouts.
 //!
 //! A dropped [`Handle`], or a lent buffer whose index nobody keeps, leaves
@@ -261,7 +261,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     }
 
     /// Lend a held buffer to the hardware: the handle goes, and the buffer's
-    /// address (its first byte, below the floor included) is the HAL's to
+    /// address (its first byte, below the floor included) is the block's to
     /// publish.
     pub fn lend(&self, handle: Handle<B>) -> (BufferIndex<B>, DmaWindowAddress<B::Window>) {
         let offset = buffer_offset::<B>(handle.index);
@@ -460,7 +460,7 @@ impl<B: Brand> Custody<B> for Handle<B> {
 }
 
 /// Which buffer of `B` a lending lent: data, no right. It gives no bytes;
-/// the HAL keeps it beside what it published, and the one release of the
+/// the block keeps it beside what it published, and the one release of the
 /// lending ([`Released::assume`]) is made from it by the atom that observed
 /// the hardware let the buffer go.
 pub struct BufferIndex<B: Brand> {
@@ -590,7 +590,7 @@ impl<B: Brand> Released<B> {
     ///
     /// The buffer `index` names is lent, and the hardware no longer reads or
     /// writes it and will not until it is lent again: an observation of the
-    /// one HAL atom that made it, citing its stand record. The bytes the
+    /// one atom of a block that made it, citing its stand record. The bytes the
     /// hardware may still write after that observation lie outside `span`.
     /// No other release of this lending was made: the index is data, so the
     /// caller's own state says the lending is released once.
@@ -622,7 +622,7 @@ impl<'q, B: Brand> Quiet<'q, B> {
     /// [`Arena::inspect`] lends is then its one handle. Until then the
     /// hardware neither reads nor writes the bytes of `span`, which lie inside
     /// what it wrote; the bytes it may still write lie outside `span`, and only
-    /// [`Floor`] reads them. The HAL atom that observed this calls it, citing its stand
+    /// [`Floor`] reads them. The atom that observed this calls it, citing its stand
     /// record, as for [`Released::assume`].
     #[expect(unsafe_code, reason = "the borrowed release proof's one constructor")]
     pub const unsafe fn assume(index: &'q BufferIndex<B>, span: Span<B>) -> Self {
@@ -764,7 +764,7 @@ impl<B: Brand> Iterator for FreshLeft<B> {
 /// oer_portable_memory_dma::arena! {
 ///     /// The receive buffers.
 ///     pub RxBuffers: window Esp32s31DmaWindow, count 48, size 1664,
-///         floor 64, placed by oer_soc_espressif_esp32s31_hal::dma_static
+///         floor 64, placed by oer_soc_espressif_esp32s31_root::dma_static
 ///         in block "wifi_rx", for OfRxBuffers;
 /// }
 /// ```

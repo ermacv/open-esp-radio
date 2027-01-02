@@ -160,7 +160,7 @@ fn run_ours<'c>(
         log,
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
         |mac| {
-            let mut queues = mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>();
+            let mut queues = mac.transmit::<oer_soc_espressif_esp32s31_root::layouts::DmaWindow>();
             let Some(MacTxEnd::Completed(completed)) = queues.tx_ends().take(QUEUE) else {
                 return Err("the queue has no completion".to_owned());
             };

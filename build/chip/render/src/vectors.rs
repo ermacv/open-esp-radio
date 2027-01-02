@@ -191,11 +191,11 @@ pub fn vector_tables(vectors: &Vectors) -> Result<String> {
     Ok(text)
 }
 
-/// The CLIC's level bits and the level of a line without a row, which the HAL's interrupt
+/// The CLIC's level bits and the level of a line without a row, which the platform's interrupt
 /// controller writes.
 pub fn clic_bits(vectors: &Vectors) -> String {
     format!(
-        "/// MNLBITS written by HAL.\n\
+        "/// MNLBITS written by the chip's platform.\n\
          pub const LEVEL_BITS: u8 = {};\n\
          /// The level of a line without a row in the image's interrupt table: the lowest.\n\
          pub const UNSERVED_LEVEL: u16 = {};\n",

@@ -56,7 +56,7 @@ use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
-use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
+use oer_soc_espressif_esp32s31_root::layouts::WifiTxDmaDescriptor;
 
 use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};

@@ -30,10 +30,10 @@ use oer_portable_machine_model::{
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, bbtop, rfpll, sdm, txrf, ulp_bod};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::{
     is_a_reset_of_the_baseband, resets_the_baseband,
 };
+use oer_soc_espressif_esp32s31_root::analog_i2c::{Address, bbtop, rfpll, sdm, txrf, ulp_bod};
 use oer_soc_espressif_esp32s31_testing_models::analog::{AnalogMaster, command_of};
 use oer_soc_espressif_esp32s31_testing_models::{
     facts, phy::devices::pbus_of, regions, words::POWER_DETECTOR_MODE,

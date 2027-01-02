@@ -653,7 +653,7 @@ fn a_publication_ends_with_the_number_addresses_cold_and_at_the_wake() {
             request,
         );
         let outcome = run.result.expect("done");
-        // The HAL's publication of the outcome's addresses, alone.
+        // The block's publication of the outcome's addresses, alone.
         let mut log = JournalLog::new(idle(0));
         on_journal(&mut log, |hardware| {
             crate::registers::front_end_frequency(hardware)
@@ -749,7 +749,7 @@ type JournalHardware<'h, 'a, S = Snapshot> = SensedHardware<
 const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// The vendor's cold publication over the snapshot's three bytes, the
-/// parameter bit set (`phy_param[0x1af]` = 1), as the HAL's operations.
+/// parameter bit set (`phy_param[0x1af]` = 1), as the blocks' operations.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
 /// capacitor's override set, the three bytes read, the eleven descriptors'
@@ -866,7 +866,7 @@ fn cold_space() -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
 }
 
 /// The vendor's cold channel frequency initialization over [`cold_space`],
-/// as the HAL's operations and the RFPLL's direct runs at their literal
+/// as the blocks' operations and the RFPLL's direct runs at their literal
 /// codes.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_set_chan_freq_hw_init(2,

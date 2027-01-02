@@ -294,7 +294,7 @@ fn every_protocol_package_but_runtimes_models_tests_and_three_contracts_must_not
         "protocols/network/testing/model",
         "protocols/radio/contracts/installation",
         "portable/time/values",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
     ] {
         assert!(!must_not_wait(other), "{other}");
     }

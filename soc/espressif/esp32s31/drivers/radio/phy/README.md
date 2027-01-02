@@ -1,7 +1,7 @@
 # ESP32-S31 PHY architecture
 
 This crate owns S31 RF algorithms, calibration state and the PHY's
-procedures over the hardware. It consumes typed HAL operations; it does not link the vendor PHY
+procedures over the hardware. It consumes typed operations of the blocks; it does not link the vendor PHY
 library. Protocol runtimes own their MAC, descriptors, interrupt routes and
 connection state. In the built tree a probe holds the shared radio domain
 and calls the PHY's lifecycle, retune and tracking itself.
@@ -65,7 +65,7 @@ flowchart TD
     T[The owner's tracking timer] --> L
     P[tracking_due over the PHY state] --> T
     L --> E[PHY procedures]
-    E --> H[HAL / semantic PAC]
+    E --> H[blocks / semantic PAC]
     H --> RF[Shared RF / PLL / analog buses / baseband]
     E --> G[Grant-protect request]
     G --> C[Hardware coex timer bank]
@@ -307,7 +307,7 @@ compile while the guard lives, and that no guard is forged.
 | 3 | the PHY's hardware is up exactly while a guard exists | the guard is made in one piece with the first write; its destructor | **does not hold:** up, with no guard |
 | 4 | one registration at a time | the borrow of the right and the domain | **does not hold:** a second one builds over hardware that is up |
 | 5 | the reunion only with the PHY down | the borrow | **does not hold** |
-| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the HAL's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten guard left and makes it idle. A warm reset that kept hardware up is the same case |
+| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the block's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten guard left and makes it idle. A warm reset that kept hardware up is the same case |
 | 7 | the order of operations | every operation moves its state's view, and RF's state lies in the place | holds for what exists |
 | 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it from RF open, from RF closed and from inside a registration let go. With the analog bus dead it rests on reasoning alone: the close's three analog-I2C writes, each two bounded polls, so no more than six settles of 20 µs; no stand means made that bus fail |
 

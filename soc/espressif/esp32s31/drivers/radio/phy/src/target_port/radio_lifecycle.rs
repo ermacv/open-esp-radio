@@ -141,7 +141,7 @@ pub(crate) fn reset_wake_i2c_master<
     registers: &mut impl crate::registers::access::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
+    use oer_soc_espressif_esp32s31_root::analog_i2c::Host;
 
     for host in [Host::Host0, Host::Host1] {
         if !crate::registers::analog_bus(registers).is_busy(host) {
