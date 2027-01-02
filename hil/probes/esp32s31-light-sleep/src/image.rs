@@ -5,7 +5,9 @@ use core::convert::Infallible;
 
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
-use oer_hil_services_light_sleep::{self as service, AskRecord, Going, LEAVES_MS, Request, Sleep};
+use oer_hil_services_light_sleep::{
+    self as service, AskRecord, AskRest, Going, LEAVES_MS, Request, Rest, Sleep,
+};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
@@ -23,7 +25,13 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, holder, node};
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::{name, starts};
 
-use crate::{asleep::Sleeper, record::Kept, voltage::Voltage};
+use crate::{
+    asleep::Sleeper,
+    psram::Psram,
+    record::Kept,
+    rest::{Owners, Pattern},
+    voltage::Voltage,
+};
 
 /// The share of the clocks that the voltage's loop runs from.
 pub type VoltageShare = Share<node::Reference160, holder::Voltage>;
@@ -40,9 +48,17 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
 /// Both ends are on hart 0, in the thread: neither interrupts the other.
 type Notify = AtomicWaker;
+/// What the console is taken off USB for.
+#[derive(Clone, Copy)]
+enum Ask {
+    Sleep(Sleep),
+    Rest(Rest),
+}
+
 /// What the host asked, on its way from the agent to the future that has the console's device.
-type Asks = WakingSpscQueue<Sleep, 1, Notify, Notify>;
+type Asks = WakingSpscQueue<Ask, 1, Notify, Notify>;
 static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
+static PATTERN: Place<Next<Next<First>>, Pattern> = Place::new([0; service::PATTERN_WORDS]);
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
@@ -54,7 +70,7 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart, psram) = chip.adopt_with_psram(InterruptTable)?;
     let Interrupts {
         wake,
         console_usb,
@@ -64,7 +80,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    let (_clocks, shares) = chip.clocks.running();
+    let (clocks, shares) = chip.clocks.running();
     let device = console::device(hart.router(), chip.console, console_usb, shares.console);
     let Some(sleeper) = Sleeper::new(chip.sleep, starts::slow_clock()) else {
         return Err(name!("no-slow-clock"; 32).into());
@@ -73,7 +89,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     // A sleep that nothing ends is ended by it.
     watchdog.count_in_sleep();
     let (writer, rights) = chip.rights.next();
-    let (asks, _rights) = rights.next();
+    let (asks, rights) = rights.next();
+    let (pattern, _rights) = rights.next();
+    let pattern = PATTERN.take(pattern);
     let (ask, mut asked) = ASKS.take(asks).split();
     let timer = own.timer();
     let on_hart = hart.on_hart();
@@ -83,13 +101,27 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         writer: WRITER.take(writer),
         asking: Asking { ask },
         sleeper,
+    };
+    let owners = Owners {
+        clocks,
+        flash: shares.flash,
+        radio: shares.radio,
+        crypto: shares.crypto,
+        parts: chip.radio,
         voltage: Voltage {
             parts: chip.core_voltage,
             share: shares.voltage,
         },
+        psram: Psram::of(psram),
+        cache: chip.cache,
     };
     pinned!(
-        host = async { match served(device, &on_hart, &mut host, &mut asked, &timer).await {} }
+        host = async {
+            match served(
+                device, &on_hart, &mut host, owners, pattern, &mut asked, &timer,
+            )
+            .await {}
+        }
     );
     let lines = chip.software_interrupts;
     hart.run(
@@ -109,7 +141,6 @@ struct Host {
     writer: &'static mut Writer,
     asking: Asking,
     sleeper: Sleeper,
-    voltage: Voltage,
 }
 
 /// Serve the host over the console; as it asks for a sleep, take the console off USB, sleep, and
@@ -118,12 +149,14 @@ async fn served(
     mut device: Device<ConsoleUsb>,
     hart: &OnHart<0>,
     host: &mut Host,
-    asked: &mut WakingSpscReceiver<'static, Sleep, 1, Notify, Notify>,
+    mut owners: Owners,
+    pattern: &mut Pattern,
+    asked: &mut WakingSpscReceiver<'static, Ask, 1, Notify, Notify>,
     timer: &Timer<'_>,
 ) -> ! {
     loop {
         // The guard ends with this block.
-        let sleep = {
+        let ask = {
             let mut console = device.on(hart, timer).await;
             let mut observer = Observing;
             let mut lanes = oer_hil_agent::lanes::Lanes::none();
@@ -143,25 +176,35 @@ async fn served(
             );
             pinned!(
                 leave = async {
-                    let sleep = received(asked).await;
+                    let ask = received(asked).await;
                     waited(timer, LEAVES).await;
-                    sleep
+                    ask
                 }
             );
             // The agent waits for the host's next request by then: a read let go has taken
             // nothing.
-            let Either::Second(sleep) = select(serve, leave).await;
-            sleep
-        };
-        let Some(mut kept) = Kept::new(sleep, host.sleeper.rate().get()) else {
-            continue;
+            let Either::Second(ask) = select(serve, leave).await;
+            ask
         };
         // The host sees the device go before anything else stops.
         waited(timer, GONE).await;
-        if sleep.times > 0 {
-            host.voltage.stop();
-            host.sleeper.sleep(sleep, &mut kept);
-            host.voltage.start(timer);
+        match ask {
+            Ask::Sleep(sleep) => {
+                let Some(mut kept) = Kept::new(sleep, host.sleeper.rate().get()) else {
+                    continue;
+                };
+                if sleep.times > 0 {
+                    owners.voltage.stop();
+                    host.sleeper.sleep(sleep, &mut kept);
+                    owners.voltage.start(timer);
+                }
+            }
+            Ask::Rest(rest) => {
+                let (at_rest, clock) = device.rest();
+                let (back, clock) = owners.turns(clock, pattern, rest, timer).await;
+                owners = back;
+                device = at_rest.sharing(clock);
+            }
         }
     }
 }
@@ -203,16 +246,25 @@ impl service::Observer for Observing {}
 
 /// The agent's end of what the host asks.
 struct Asking {
-    ask: WakingSpscSender<'static, Sleep, 1, Notify, Notify>,
+    ask: WakingSpscSender<'static, Ask, 1, Notify, Notify>,
 }
 
 impl service::Commander for Asking {
     async fn sleep(&mut self, sleep: Sleep) -> Going {
-        self.ask.ready().await.send(sleep);
+        self.ask.ready().await.send(Ask::Sleep(sleep));
         Going
     }
 
     async fn ask_record(&mut self, _: AskRecord) -> service::Record {
         crate::record::last()
+    }
+
+    async fn rest(&mut self, rest: Rest) -> Going {
+        self.ask.ready().await.send(Ask::Rest(rest));
+        Going
+    }
+
+    async fn ask_rest(&mut self, _: AskRest) -> service::Rested {
+        crate::rest::last()
     }
 }

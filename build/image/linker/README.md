@@ -56,7 +56,11 @@ code names, the tables that the compiler makes of a `match` among them. No image
 
 - a function or a datum of the reach lies in no input section that can be moved;
 - the reach names data in cached memory that the program writes: their owner places them;
-- the SRAM has no room: the refusal says how many octets each root wants, and its largest function.
+- the SRAM has no room: the refusal says how many octets each root wants, and its largest function;
+- a hart reaches the root from its task's root with its task stack in cached memory: the code runs on its caller's
+  stack, so the stack has to lie where the code does. The image lays the stack into the SRAM
+  ([`region`](../build/README.md#the-harts-and-their-stacks)), or a level's task makes the call, whose stack is an
+  interrupt's. What the code is passed by a pointer is its owner's to place.
 
 An indirect call, the executor's waker among them, is not followed: what it enters is another's. A read
 through a pointer that the code is passed is not seen, so the data's owner gives them their place by

@@ -93,6 +93,7 @@ pub struct HandedOver {
 pub(super) struct RuntimeResources {
     pub(super) clocks: Clocks,
     pub(super) kept: super::Kept,
+    pub(super) psram: crate::system::boot::PsramParts,
     pub(super) rights: super::ProgramRights,
     pub(super) console_events: Right<ConsoleEvents>,
     pub(super) table: Right<TableRight>,
@@ -148,6 +149,8 @@ pub struct PlatformParts {
     pub hart1: Hart1Parts,
     /// What the program has no hand in, for the platform to keep.
     pub kept: super::Kept,
+    /// The PSRAM that the program runs from, as its bootstrap brought it up.
+    pub psram: crate::system::boot::PsramParts,
 }
 
 /// The system timer, and the one right to the cell in which every clock finds its counter.
@@ -282,6 +285,7 @@ impl Unadopted {
         let RuntimeResources {
             clocks,
             kept,
+            psram,
             rights,
             console_events,
             table,
@@ -319,6 +323,7 @@ impl Unadopted {
         Ok(PlatformParts {
             table,
             kept,
+            psram,
             hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {

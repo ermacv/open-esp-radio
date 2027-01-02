@@ -537,6 +537,10 @@ pub(super) fn analyze(
     // read: a bound that reaches a function of unknown frame is not proven.
     let reviews = crate::stack::CoveragePolicy::of_image(&profile.facts.id, &spec.stack_reviews)?;
     let audit = StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks())?;
+    let roots: Vec<_> = uncached.roots().iter().map(|root| root.root).collect();
+    super::stack::beside_uncached(&audit, &policy, &roots, memory.stacks, |function| {
+        image.function_at(function)
+    })?;
     let isr_stacks = super::isr_stacks::report_and_select(
         fs,
         directory,

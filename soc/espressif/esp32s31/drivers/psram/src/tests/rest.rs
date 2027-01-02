@@ -98,7 +98,7 @@ pub(super) fn stands(block: &BlockWords<'_>, write: &Write, asleep: bool) -> Vec
 
 type Window<'a> = On<'a, instances::Memspi2>;
 
-fn up<'a>(log: &'a Log, bench: &mut Bench<'a>) -> Mapped<Window<'a>> {
+pub(super) fn up<'a>(log: &'a Log, bench: &mut Bench<'a>) -> Mapped<Window<'a>> {
     up_by(log, bench, mmu(log))
 }
 
@@ -144,7 +144,7 @@ fn to_wake<'a>(
 }
 
 /// What moved since `from`, without its times.
-fn moved(log: &Log, from: usize) -> Vec<Moved> {
+pub(super) fn moved(log: &Log, from: usize) -> Vec<Moved> {
     log.answers().moved.borrow()[from..]
         .iter()
         .map(|(one, _)| *one)

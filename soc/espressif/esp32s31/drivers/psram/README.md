@@ -35,6 +35,12 @@ profile's least refuses the start (`PsramStartFailure::ReadWindow`) with what wa
 vendor goes on in that case, at an end of the walk. The phase of the strobe stands at the one he
 keeps on our boards. The least width and the number of blocks (`ReadSearch`) are the bootstrap's.
 
+**Out of its clocks under its program** ([`unclocked`](src/unclocked.rs)): `Unclocked` is a guard. Made of the lent
+devices, it holds the pads, takes the controllers to the crystal, shuts their clocks and switches the memory PLL off; its end brings them back,
+over and over until the PLL comes. The die keeps its content by its supply alone, with no half sleep
+(`HW_S31_PSRAM_RESTS_UNDER_ITS_PROGRAM_20270102`). The module says who may hold it and why no dirty line of the data cache
+wants to go meanwhile. The chip's start gives a program the devices (`Chip::adopt_with_psram`).
+
 The profile (`PsramProfile::octal`) takes the board's size, the memory
 PLL's analog values and the search. The PHY's supply is the level computed for 1.8 V, or one the
 composition gives (`PsramProfile::with_supply`): where a level comes from the driver does not
