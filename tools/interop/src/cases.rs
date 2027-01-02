@@ -20,7 +20,7 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use serde::{Deserialize, Serialize};
 
-use crate::air::{Air, Does, Forged, Heard, Left, Second, Trouble, mhz_of};
+use crate::air::{Air, Does, Forged, Heard, Left, Second, Trouble, is_behind, mhz_of};
 use crate::hwsim::Medium;
 use crate::names::{Kind, Name, Side};
 use crate::numbers::{Kernels, Ours, To, Told};
@@ -519,11 +519,27 @@ fn is_within(changing: &[(u64, u64)], at: Option<u64>) -> bool {
     })
 }
 
-/// Whether the datagram `number` of the series `to` left the kernel under another one's number: that it is missing is the
-/// kernel's fault.
-fn is_twin(heard: &Heard, to: To, number: u32) -> bool {
+/// Why that a datagram which `left` the kernel is missing would be the kernel's fault, where it would: two of its processors
+/// took the numbers of two frames crosswise.
+fn the_kernels(heard: &Heard, left: &Left) -> Option<&'static str> {
+    if left.twin {
+        return Some("a number that the kernel had given before");
+    }
+    // Put in order by the sequence numbers, the frame behind has the lower packet number: a replay, which has to go (IEEE Std
+    // 802.11-2024, 12.5.2.4.4). A receiver counts them apart for each TID.
+    let (key, number) = left.packet?;
+    let mut others = heard.left.iter().filter(|other| other.tid == left.tid);
+    let crossed = others.any(|other| {
+        let (under, ahead) = other.packet.unwrap_or((key, 0));
+        under == key && ahead > number && is_behind(other.sequence, left.sequence)
+    });
+    crossed.then_some("whose packet number the kernel gave against its sequence number")
+}
+
+/// The same of the datagram `number` of the series `to`.
+fn is_the_kernels(heard: &Heard, to: To, number: u32) -> bool {
     let mut all = heard.left.iter();
-    all.any(|left| left.twin && (left.to, left.number) == (to, number))
+    all.any(|left| (left.to, left.number) == (to, number) && the_kernels(heard, left).is_some())
 }
 
 /// What a right run has to tell all the same: what left the kernel before the link stood and did not come, and how often the
@@ -558,12 +574,11 @@ pub fn beside(case: Case, outcome: &Outcome) -> Option<String> {
         let count = unheard.len();
         told.push(format!("{count} to everybody before the link stood"));
     }
-    for twin in heard.left.iter().filter(|left| left.twin) {
-        let (to, number) = (twin.to, twin.number);
-        told.push(format!(
-            "to {to:?}: {}, a number that the kernel had given before",
-            left(heard, to, number)
-        ));
+    for one in &heard.left {
+        if let Some(why) = the_kernels(heard, one) {
+            let (to, number) = (one.to, one.number);
+            told.push(format!("to {to:?}: {}, {why}", left(heard, to, number)));
+        }
     }
     if overtaken > 0 {
         told.push(format!("the kernel overtook itself {overtaken} times"));
@@ -696,7 +711,7 @@ pub fn judges(case: Case, outcome: &Outcome) -> Vec<String> {
             let missing = series.missing(from);
             let told: Vec<String> = missing
                 .iter()
-                .filter(|number| side == Side::Theirs || !is_twin(heard, to, **number))
+                .filter(|number| side == Side::Theirs || !is_the_kernels(heard, to, **number))
                 .filter(|number| !is_within(&changing, sent.at(**number)))
                 .map(|number| match side {
                     Side::Ours => left(heard, to, *number),
@@ -858,6 +873,7 @@ mod tests {
                     sequence: 7,
                     overtaken: true,
                     twin: false,
+                    packet: None,
                     to: To::One,
                     number: 9,
                 }],
@@ -883,9 +899,12 @@ mod tests {
             "{told}"
         );
         // Under a number that another had, it is the kernel's fault and told as that.
-        assert!(!is_twin(&outcome.heard, To::One, 9));
+        assert!(!is_the_kernels(&outcome.heard, To::One, 9));
         outcome.heard.left[0].twin = true;
-        assert!(is_twin(&outcome.heard, To::One, 9) && !is_twin(&outcome.heard, To::Everybody, 9));
+        assert!(
+            is_the_kernels(&outcome.heard, To::One, 9)
+                && !is_the_kernels(&outcome.heard, To::Everybody, 9)
+        );
         let told = beside(case(None), &outcome).unwrap();
         assert!(told.contains("had given before"), "{told}");
         outcome.heard.linked = None;
@@ -932,6 +951,36 @@ mod tests {
                 .any(|at| is_within(&changing, Some(*at)))
         );
         assert!(!is_within(&changing, None));
+    }
+
+    /// Two processors of the kernel's took the numbers of two frames crosswise: the one that is a replay once they are in order
+    /// is the kernel's to lose, and no other. Under another key, or in another TID, the packet numbers are not compared.
+    #[test]
+    fn packet_numbers_against_the_order_are_the_kernels() {
+        let row = |sequence, packet| Left {
+            at: 700,
+            tid: Some(0),
+            sequence,
+            overtaken: false,
+            twin: false,
+            packet: Some((0, packet)),
+            to: To::One,
+            number: u32::from(sequence),
+        };
+        let mut heard = Heard {
+            left: vec![row(1, 2), row(3, 3), row(2, 4)],
+            ..Heard::default()
+        };
+        let the_kernels =
+            |heard: &Heard| [1, 2, 3].map(|number| is_the_kernels(heard, To::One, number));
+        assert_eq!(the_kernels(&heard), [false, false, true]);
+        heard.left[2].packet = Some((1, 4));
+        assert_eq!(the_kernels(&heard), [false; 3]);
+        heard.left[2] = Left {
+            tid: Some(6),
+            ..row(2, 4)
+        };
+        assert_eq!(the_kernels(&heard), [false; 3]);
     }
 
     /// Every message of a run is disturbed in each way.

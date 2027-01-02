@@ -60,8 +60,10 @@ Each message is disturbed in the one exchange that it belongs to. Two things are
   where it should be, and one that comes twice says that a repeat was taken for a new frame. They are judged from the moment on
   at which both sides said that the link stands. What went before is told beside the run and is nobody's fault: the kernel gives
   all that it kept as its own port opens, before the other side's does. A missing one is told with the sequence number by which
-  it left the kernel, which overtakes itself at times. Once in a thousand runs it gives two datagrams one number, and the second
-  is a repeat to whoever receives it: that is told and is no fault of ours.
+  it left the kernel, which overtakes itself at times. Once in some hundred runs two of its processors
+  take the numbers of two datagrams crosswise: both have one sequence number, and the second is a repeat to whoever receives it;
+  or the packet numbers of CCMP run against the sequence numbers, and the one behind is a replay. Both are told and are no
+  fault of ours.
 
 ## What it keeps its hands off
 

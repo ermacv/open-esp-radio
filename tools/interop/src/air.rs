@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::hwsim::Medium;
 use crate::names::{Kind, Name, Names, Side, body_at, kind_of};
 use crate::numbers::{Kernels, Sent, To, Way, text_of};
-use crate::seal::{Unsealed, opened, sealed, timed, without_a_country};
+use crate::seal::{Unsealed, numbered, opened, sealed, timed, without_a_country};
 use crate::space::{Program, Radio, written};
 
 /// What the air does with one frame.
@@ -95,6 +95,8 @@ pub struct Left {
     /// Another datagram of this TID had left with the same number: two processors of the kernel's took it at once. Its receiver
     /// has to take the second for a repeat of the first (IEEE Std 802.11-2024, 10.3.2.14).
     pub twin: bool,
+    /// Under which of the keys seen so far it went, and its packet number there; nothing of one in the open.
+    pub packet: Option<(usize, u64)>,
     pub to: To,
     pub number: u32,
 }
@@ -143,6 +145,8 @@ pub struct Air<'a> {
     pub ours: [u8; 6],
     pub trouble: Option<(Name, Trouble)>,
     names: Names,
+    /// The keys that a datagram of the kernel's went under, in their order.
+    keys: Vec<[u8; 16]>,
     /// What is to be heard, each from its time on.
     late: Vec<(Instant, Flies)>,
     /// Until when the air is taken by what goes to our side.
@@ -156,7 +160,7 @@ pub fn mhz_of(number: u8) -> u32 {
 }
 
 /// Whether the sequence number `one` is before `other` (IEEE Std 802.11-2024, 10.3.2.14): less than half a turn.
-const fn is_behind(one: u16, other: u16) -> bool {
+pub const fn is_behind(one: u16, other: u16) -> bool {
     let since = other.wrapping_sub(one) & 0xfff;
     since != 0 && since < 0x800
 }
@@ -184,6 +188,7 @@ impl<'a> Air<'a> {
             ours,
             trouble,
             names: Names::default(),
+            keys: Vec::new(),
             late: Vec::new(),
             taken: Instant::EPOCH,
             heard: Heard::default(),
@@ -489,7 +494,8 @@ impl<'a> Air<'a> {
             return Ok(());
         };
         if from == Side::Theirs {
-            self.leaves(&frame, at);
+            let packet = numbered(&sent.frame, &end.others_keys());
+            self.leaves(&frame, packet, at);
             if kind_of(&frame) == Kind::AssociationRequest {
                 self.association = Some((from, frame.clone()));
             }
@@ -525,8 +531,9 @@ impl<'a> Air<'a> {
         }
     }
 
-    /// Note the datagram of `frame`, which leaves the kernel's radio at `at`, if it has one of ours.
-    fn leaves(&mut self, frame: &[u8], at: u64) {
+    /// Note the datagram of `frame`, which leaves the kernel's radio at `at` `under` this packet number and key, if it has one of
+    /// ours.
+    fn leaves(&mut self, frame: &[u8], under: Option<(u64, [u8; 16])>, at: u64) {
         /// LLC and SNAP before IPv4.
         const IPV4: [u8; 8] = [0xaa, 0xaa, 3, 0, 0, 0, 8, 0];
         let body = body_at(frame).and_then(|at| frame.get(at..));
@@ -550,12 +557,21 @@ impl<'a> Air<'a> {
         let twin = self.heard.left.iter().any(|left| {
             (left.tid, left.sequence) == (tid, sequence) && (left.to, left.number) != (to, number)
         });
+        let packet = under.map(|(number, key)| {
+            let known = self.keys.iter().position(|one| *one == key);
+            let under = known.unwrap_or_else(|| {
+                self.keys.push(key);
+                self.keys.len().saturating_sub(1)
+            });
+            (under, number)
+        });
         self.heard.left.push(Left {
             at,
             tid,
             sequence,
             overtaken,
             twin,
+            packet,
             to,
             number,
         });
