@@ -1,8 +1,8 @@
 //! How long a tool of the stand has to end: the rungs of the ladder
-//! ([`oer_os_process::grace`]) that a session on the stand needs.
+//! ([`oer_host_os_process::grace`]) that a session on the stand needs.
 //!
 //! The tools that nest, each with the grace it gives the next
-//! (`os/process/README.md` says what outlives a kill):
+//! (`host-os/process/README.md` says what outlives a kill):
 //!
 //! | A | B (A's grace for it) | B's children (their grace) |
 //! |---|---|---|
@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use oer_os_process::grace::{Grace, RELEASES_ON_SIGTERM};
+use oer_host_os_process::grace::{Grace, RELEASES_ON_SIGTERM};
 
 /// A tool that ends a session on the stand: its operations, the board's
 /// state and its lease (a scenario's host program).

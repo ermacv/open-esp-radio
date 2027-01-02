@@ -1,0 +1,6 @@
+# The chip's light sleep as a board showed it.
+
+[[sources]]
+id = "HW_S31_WATCHDOG_ENDS_A_SLEEP_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, scenario light-sleep, case the-way-home, runs 1798848006607094182 and 1798848172822156453, no radio, hart 1 held, the console off USB, the voltage's loop stopped. Hart 0 asked for a sleep with the LP timer's target ten minutes away, every power domain, the PLLs and the crystal left on and the harts stalled by the sleep state; the RTC watchdog ran with WDT_PAUSE_IN_SLP 0 and HP_SLEEP_DIG_PAUSE_WDT 0, stage 0 the system's reset and stage 1 the RTC domain's. Six times of six the board came back by itself, and the next start read the cause 0x10 on both harts, with the mark of a sleep begun and none of its end in the memory that a reset keeps. So the watchdog counts through this sleep and its second stage ends it. The first stage did not by itself bring a start; whether its reset came to nothing or reached what the sleep then held is not known, nor is when the board came back, for its console was left alone for 16 s. With either of the two words at its pause nothing was tried."

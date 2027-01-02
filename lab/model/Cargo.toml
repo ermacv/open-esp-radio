@@ -10,7 +10,7 @@ description = "The owner's stand file: its one reader"
 
 [dependencies]
 oer-board-identity = { path = "../../board/identity" }
-oer-os-files = { path = "../../os/files" }
+oer-host-os-files = { path = "../../host-os/files" }
 oer-build-chip-profile = { path = "../../build/chip/profile" }
 oer-build-chip-facts = { path = "../../build/chip/facts" }
 serde = { workspace = true, features = ["derive"] }
@@ -19,7 +19,7 @@ toml = { workspace = true }
 toml_edit = { workspace = true }
 
 [dev-dependencies]
-oer-os-files = { path = "../../os/files", features = ["test-support"] }
+oer-host-os-files = { path = "../../host-os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

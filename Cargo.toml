@@ -40,6 +40,7 @@ members = [
     "hil/probes/esp32s31-hart-extensions",
     "hil/probes/esp32s31-flash-reset",
     "hil/probes/esp32s31-last-boot",
+    "hil/probes/esp32s31-light-sleep",
     "tools/vendor/cli",
     "tools/vendor/blobray",
     "hil/host/air",
@@ -78,9 +79,11 @@ members = [
     "hil/scenarios/hart-extensions",
     "hil/services/flash-reset",
     "hil/services/last-boot",
+    "hil/services/light-sleep",
     "hil/services/hart-1",
     "hil/scenarios/flash-reset",
     "hil/scenarios/last-boot",
+    "hil/scenarios/light-sleep",
     "hil/scenarios/hart-1",
     "hil/agent",
     "hil/echo",
@@ -218,7 +221,7 @@ members = [
     "protocols/ieee80211/testing/conformance",
     "protocols/ieee80211/testing/radios",
     "soc/espressif/family/radio/ieee80211/policy",
-    "soc/espressif/family/radio/ieee80211/transmit-book",
+    "protocols/ieee80211/transmit-book",
     "soc/espressif/esp32s31/pac",
     "soc/espressif/esp32s31/hal",
     "soc/espressif/esp32s31/composition",
@@ -278,11 +281,11 @@ members = [
     "build/image/linker",
     "build/registers/cli",
     "build/repository/checkout",
-    "os/command-line",
-    "os/clock",
-    "os/files",
-    "os/process",
-    "os/serial",
+    "host-os/command-line",
+    "host-os/clock",
+    "host-os/files",
+    "host-os/process",
+    "host-os/serial",
     "build/chip/profile",
     "build/chip/facts",
     "build/chip/render",
@@ -310,9 +313,9 @@ members = [
     "soc/espressif/family/stage-two",
     "soc/espressif/family/starts",
     "soc/espressif/family/platform/runtime",
-    "soc/espressif/esp32s31/platform/board",
+    "soc/espressif/esp32s31/board",
     "soc/espressif/esp32s31/bootstrap",
-    "soc/espressif/esp32s31/platform/layout",
+    "soc/espressif/esp32s31/layout",
     "hil/probes/esp32s31-hart-1",
 ]
 # Host builds and tests: every member but the chip-only firmware packages.
@@ -356,9 +359,11 @@ default-members = [
     "hil/scenarios/hart-extensions",
     "hil/services/flash-reset",
     "hil/services/last-boot",
+    "hil/services/light-sleep",
     "hil/services/hart-1",
     "hil/scenarios/flash-reset",
     "hil/scenarios/last-boot",
+    "hil/scenarios/light-sleep",
     "hil/scenarios/hart-1",
     "hil/agent",
     "hil/echo",
@@ -485,7 +490,7 @@ default-members = [
     "protocols/ieee80211/testing/conformance",
     "protocols/ieee80211/testing/radios",
     "soc/espressif/family/radio/ieee80211/policy",
-    "soc/espressif/family/radio/ieee80211/transmit-book",
+    "protocols/ieee80211/transmit-book",
     "soc/espressif/esp32s31/pac",
     "soc/espressif/esp32s31/hal",
     "soc/espressif/esp32s31/ip/hp-sys-clkrst/block",
@@ -571,11 +576,11 @@ default-members = [
     "build/image/linker",
     "build/registers/cli",
     "build/repository/checkout",
-    "os/command-line",
-    "os/clock",
-    "os/files",
-    "os/process",
-    "os/serial",
+    "host-os/command-line",
+    "host-os/clock",
+    "host-os/files",
+    "host-os/process",
+    "host-os/serial",
     "build/chip/profile",
     "build/chip/facts",
     "build/chip/render",
@@ -598,7 +603,7 @@ default-members = [
     "soc/espressif/family/stage-two",
     "soc/espressif/family/starts",
     "soc/espressif/family/platform/runtime",
-    "soc/espressif/esp32s31/platform/layout",
+    "soc/espressif/esp32s31/layout",
 ]
 resolver = "3"
 
@@ -620,7 +625,7 @@ oer-soc-espressif-family-stage-two = { path = "soc/espressif/family/stage-two" }
 oer-soc-espressif-family-starts = { path = "soc/espressif/family/starts" }
 oer-ip-espressif-wifi-mac-receive-order = { path = "ip/espressif/wifi-mac/receive-order" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "soc/espressif/family/drivers/usb-serial-jtag" }
-oer-soc-espressif-esp32s31-platform-layout = { path = "soc/espressif/esp32s31/platform/layout" }
+oer-soc-espressif-esp32s31-layout = { path = "soc/espressif/esp32s31/layout" }
 # The HIL agent images' shared dependencies.
 oer-soc-espressif-family-platform-runtime = { path = "soc/espressif/family/platform/runtime" }
 # The host tools' shared dependencies.

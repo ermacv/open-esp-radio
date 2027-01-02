@@ -1,0 +1,45 @@
+[package]
+name = "oer-hil-probes-esp32s31-light-sleep"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The chip asked to sleep lightly with its console off USB: what comes back, and the record of it in the memory that a reset keeps"
+build = "build.rs"
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-hil-services-light-sleep = { path = "../../services/light-sleep" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
+embassy-futures = "0.1.2"
+oer-hil-agent = { path = "../../agent" }
+oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
+oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
+oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../../../soc/espressif/esp32s31/drivers/automatic-voltage" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }
+oer-soc-espressif-family-boot = { path = "../../../soc/espressif/family/boot" }
+oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
+oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }
+oer-soc-espressif-family-drivers-pmu = { path = "../../../soc/espressif/family/drivers/pmu" }
+oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
+oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
+oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
+
+[build-dependencies]
+oer-build-chip-render = { path = "../../../build/chip/render" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# The console speaks the HIL protocol: the verdict is `cargo hil run light-sleep`'s.
+console = "hil"

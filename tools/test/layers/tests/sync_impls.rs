@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// Every value of the repository that is shared or sent by an unsafe

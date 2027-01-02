@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use oer_host_os_process::deadline::Deadline;
+use oer_host_os_process::ending::Outcome;
+use oer_host_os_process::{Captured, Parent, Program, Stream};
 use oer_lab_model::Secret;
-use oer_os_process::deadline::Deadline;
-use oer_os_process::ending::Outcome;
-use oer_os_process::{Captured, Parent, Program, Stream};
 
 use crate::Result;
 
@@ -65,7 +65,7 @@ impl Adb {
             .stdin(Stream::null())
             .stdout(Stream::null())
             .stderr(Stream::null());
-        let ended = oer_os_process::owned::Child::spawn(self.parent, &mut program)
+        let ended = oer_host_os_process::owned::Child::spawn(self.parent, &mut program)
             .map_err(|error| format!("cannot run adb: {error}"))?
             .wait_with_output_or_end(Deadline::after(Instant::now(), SERVER))
             .map_err(|error| format!("cannot wait for adb: {error}"))?;
@@ -86,7 +86,7 @@ impl Shell for Adb {
             .stdin(Stream::piped())
             .stdout(Stream::piped())
             .stderr(Stream::piped());
-        let mut child = oer_os_process::owned::Child::spawn(self.parent, &mut program)
+        let mut child = oer_host_os_process::owned::Child::spawn(self.parent, &mut program)
             .map_err(|error| format!("cannot run adb: {error}"))?;
         // A script is far below a pipe's capacity: the write waits for nobody. An `adb` that found no phone may
         // be gone by now, and its exit says more than the pipe's.
@@ -107,7 +107,7 @@ impl Shell for Adb {
             Ok(Outcome::DeadlinePassed(_)) => {
                 return Err(format!("the phone gave no answer in {} s", wait.as_secs()));
             }
-            Ok(Outcome::Cancelled(_)) => return Err(oer_os_process::Cancelled.to_string()),
+            Ok(Outcome::Cancelled(_)) => return Err(oer_host_os_process::Cancelled.to_string()),
             Err(error) => return Err(format!("adb did not end: {error}")),
         };
         if !status.success() {
@@ -125,7 +125,7 @@ impl Shell for Adb {
             if self.stop.load(Ordering::SeqCst) {
                 return Err("the operation was stopped".to_owned());
             }
-            oer_os_process::sleep(LOOK).map_err(|error| error.to_string())?;
+            oer_host_os_process::sleep(LOOK).map_err(|error| error.to_string())?;
         }
         Ok(())
     }

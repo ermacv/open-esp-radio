@@ -680,7 +680,7 @@ fn production_writers(root: &Path, library: &str, word: &str) -> Result<Vec<Stri
 fn every_dependency_a_tool_declares_is_named_by_its_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let found: Vec<_> = [
-        "os/",
+        "host-os/",
         "tools/",
         "build/",
         "analysis/",
@@ -701,7 +701,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
     );
 }
 
-/// `oer-os-process` hands a tool's `main` its parent through `route`;
+/// `oer-host-os-process` hands a tool's `main` its parent through `route`;
 /// its one other maker, `Parent::test_owner`, exists only for tests
 /// (`layers/test_support.rs`' `a_right_is_forged_only_by_tests` holds its feature to
 /// the dev-dependencies). No package that depends on the crate writes its
@@ -710,7 +710,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
 #[test]
 fn only_tests_name_the_test_owner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let found = production_writers(&root, "oer_os_process", "test_owner")
+    let found = production_writers(&root, "oer_host_os_process", "test_owner")
         .unwrap_or_else(|Unreadable(reason)| panic!("{reason}"));
     assert!(
         found.is_empty(),

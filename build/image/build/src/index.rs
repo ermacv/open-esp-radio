@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use oer_build_image_report::index::{self, Built, Level};
-use oer_os_files::{FileSystem, Kind};
+use oer_host_os_files::{FileSystem, Kind};
 
 use crate::Result;
 
@@ -69,7 +69,7 @@ pub fn write(fs: &dyn FileSystem, root: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn the_page_has_every_directory_with_a_record_at_both_levels() {

@@ -68,12 +68,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     TxQueue, TxQueuePlace, TxTypes, ValueCommand, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_transmit_book::{
+    Block, Book, BuffersHome, Chain, Port as BookPort, Room,
+};
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
 use oer_protocols_radio_regulatory::PowerLimits;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    Block, Book, BuffersHome, Chain, Port as BookPort, Room,
-};
 
 pub mod radio;
 

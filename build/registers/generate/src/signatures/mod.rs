@@ -46,7 +46,7 @@ struct Provenance<'a> {
 /// `src/signatures/fixtures/` of this crate (`cargo registers
 /// signature-fixtures`).
 /// The compiler starts under `parent`.
-pub fn record_fixtures(parent: oer_os_process::Parent, clang: &std::ffi::OsStr) -> Result<()> {
+pub fn record_fixtures(parent: oer_host_os_process::Parent, clang: &std::ffi::OsStr) -> Result<()> {
     headers::record_cases(
         parent,
         clang,
@@ -59,7 +59,7 @@ pub fn record_fixtures(parent: oer_os_process::Parent, clang: &std::ffi::OsStr) 
 /// only supported, unambiguous facts, beside the reports and raw captures
 /// they were made from.
 /// Git and Blobray start under `parent`.
-pub fn run(parent: oer_os_process::Parent, ctx: &Checkout, options: Options) -> Result<()> {
+pub fn run(parent: oer_host_os_process::Parent, ctx: &Checkout, options: Options) -> Result<()> {
     if options.chip != "esp32s31" {
         return Err("signature generation supports esp32s31".into());
     }
@@ -80,7 +80,7 @@ pub fn run(parent: oer_os_process::Parent, ctx: &Checkout, options: Options) -> 
             .join(&options.chip)
     });
     fs::create_dir_all(&output)?;
-    let config_hash = oer_os_files::sha256_file(&oer_os_files::Host, &options.sdkconfig)?;
+    let config_hash = oer_host_os_files::sha256_file(&oer_host_os_files::Host, &options.sdkconfig)?;
     let corpus = corpus::capture(parent, ctx, &options.chip, &output)?;
     let names: BTreeSet<_> = corpus.calls.keys().cloned().collect();
     let findings = headers::inspect(parent, &options, &names, revision, &output)?;
@@ -148,7 +148,7 @@ pub fn run(parent: oer_os_process::Parent, ctx: &Checkout, options: Options) -> 
             function: [signature],
         })?);
     }
-    if oer_os_files::sha256_file(&oer_os_files::Host, &options.sdkconfig)? != config_hash
+    if oer_host_os_files::sha256_file(&oer_host_os_files::Host, &options.sdkconfig)? != config_hash
         || oer_build_repository_checkout::git::text(parent, &options.idf, ["rev-parse", "HEAD"])?
             != revision
     {

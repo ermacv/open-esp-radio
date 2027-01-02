@@ -46,7 +46,7 @@ impl Facts {
         let root = oer_build_repository_checkout::Checkout::discover("HIL scenario")
             .map_err(|error| error.to_string())?
             .root;
-        let model = Chip::load(&oer_os_files::Host, &root, "esp32s31")
+        let model = Chip::load(&oer_host_os_files::Host, &root, "esp32s31")
             .map_err(|error| error.to_string())?
             .model;
         Ok(Self {

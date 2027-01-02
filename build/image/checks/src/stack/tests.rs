@@ -1,7 +1,7 @@
 use super::*;
 use oer_build_chip_facts::stacks::Stack;
 use oer_build_image_stack::Fact;
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 #[path = "handoff_tests.rs"]
 mod handoff;

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use oer_build_repository_checkout::git::{self, Worktree};
-use oer_os_process::{Parent, Program};
+use oer_host_os_process::{Parent, Program};
 use serde::Deserialize;
 
 use crate::checkout::{self, Asked, Read};
@@ -163,11 +163,15 @@ fn read(path: &Path) -> Result<History> {
 }
 
 fn write(path: &Path, text: &str) -> Result<()> {
-    let fs = &oer_os_files::Host;
+    let fs = &oer_host_os_files::Host;
     if let Some(directory) = path.parent() {
-        oer_os_files::create_directories(fs, directory, oer_os_files::jsonl::Durability::Cached)?;
+        oer_host_os_files::create_directories(
+            fs,
+            directory,
+            oer_host_os_files::jsonl::Durability::Cached,
+        )?;
     }
-    oer_os_files::write(fs, path, text.as_bytes(), oer_os_files::NEW_FILE_MODE)?;
+    oer_host_os_files::write(fs, path, text.as_bytes(), oer_host_os_files::NEW_FILE_MODE)?;
     Ok(())
 }
 
@@ -214,7 +218,7 @@ fn taken(parent: Parent, root: &Path) -> Result<Option<History>> {
         "api",
         &format!("repos/{{owner}}/{{repo}}/actions/artifacts?name={ARTIFACT}&per_page=100"),
     ]);
-    let Some(run) = latest(&oer_os_process::capture(parent, &mut asks)?.stdout)? else {
+    let Some(run) = latest(&oer_host_os_process::capture(parent, &mut asks)?.stdout)? else {
         return Ok(None);
     };
     // What a download finds there it refuses to write over.
@@ -234,7 +238,7 @@ fn taken(parent: Parent, root: &Path) -> Result<Option<History>> {
             "--dir",
         ])
         .arg(&directory);
-    oer_os_process::run(parent, &mut takes)?;
+    oer_host_os_process::run(parent, &mut takes)?;
     let file = directory.join("history.jsonl");
     if !file.exists() {
         return Err(format!("the artifact {ARTIFACT} of run {run} has no history.jsonl").into());
@@ -273,7 +277,7 @@ pub(crate) fn run(parent: Parent, root: &Path, cli: &Cli) -> Result<()> {
         .join("target/fw")
         .join(oer_build_image_report::index::HISTORY);
     write(&page, &history_page::page(&history, Some(newest)))?;
-    oer_build_image_build::index::write(&oer_os_files::Host, root)?;
+    oer_build_image_build::index::write(&oer_host_os_files::Host, root)?;
     eprintln!(
         "passes: the history is {}, its page {}",
         file.display(),

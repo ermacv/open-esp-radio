@@ -613,7 +613,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   this rule: what each root, group and word means, units and recipes, and the
   known deviations with what ends each. This half:
   - The order of the roots is `portable`, `ip`, `protocols`, `soc`, `oer`,
-    `examples`, `os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A
+    `examples`, `host-os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A
     package uses its own root and those before it, in its tests too (but for
     the runner of compile-fail cases, `tools/test/ui-cases`), and no code of a
     chip, that of `hil/` among it, uses the computer's.

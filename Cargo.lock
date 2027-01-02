@@ -1434,9 +1434,9 @@ dependencies = [
  "oer-build-image-bundle",
  "oer-build-pins-artifacts",
  "oer-build-registers-model",
- "oer-os-files",
- "oer-os-process",
- "oer-os-serial",
+ "oer-host-os-files",
+ "oer-host-os-process",
+ "oer-host-os-serial",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-starts",
@@ -1454,8 +1454,8 @@ dependencies = [
  "oer-analysis-riscv-decode",
  "oer-analysis-riscv-program",
  "oer-board-identity",
- "oer-os-clock",
- "oer-os-process",
+ "oer-host-os-clock",
+ "oer-host-os-process",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
@@ -1505,8 +1505,8 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-boot-chain",
  "oer-build-chip-facts",
- "oer-os-files",
- "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-host-os-files",
+ "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-memory-map",
  "serde",
@@ -1544,8 +1544,8 @@ dependencies = [
  "oer-build-image-stack",
  "oer-build-image-taken",
  "oer-build-repository-toolchain",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-portable-machine-isa",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
@@ -1564,7 +1564,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-profile",
- "oer-os-files",
+ "oer-host-os-files",
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "serde",
@@ -1592,8 +1592,8 @@ dependencies = [
  "oer-build-link-script",
  "oer-build-pins-artifacts",
  "oer-build-repository-toolchain",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-portable-machine-isa",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hot",
@@ -1626,8 +1626,8 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1639,8 +1639,8 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-image-checks",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
 ]
 
 [[package]]
@@ -1657,7 +1657,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-image-bundle",
- "oer-os-files",
+ "oer-host-os-files",
  "serde",
  "serde_json",
 ]
@@ -1678,7 +1678,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-build-image-taken",
  "oer-build-repository-toolchain",
- "oer-os-process",
+ "oer-host-os-process",
  "oer-portable-machine-riscv",
  "oer-portable-values-address-space",
  "rustix",
@@ -1704,8 +1704,8 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-profile",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "serde",
  "toml",
 ]
@@ -1716,8 +1716,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-build-pins-artifacts",
- "oer-os-command-line",
- "oer-os-process",
+ "oer-host-os-command-line",
+ "oer-host-os-process",
 ]
 
 [[package]]
@@ -1727,9 +1727,9 @@ dependencies = [
  "clap",
  "oer-build-registers-generate",
  "oer-build-repository-checkout",
- "oer-os-command-line",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-command-line",
+ "oer-host-os-files",
+ "oer-host-os-process",
 ]
 
 [[package]]
@@ -1757,8 +1757,8 @@ dependencies = [
  "oer-build-registers-shape",
  "oer-build-repository-checkout",
  "oer-build-repository-toolchain",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "rustix",
  "serde",
  "serde_json",
@@ -1775,7 +1775,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-build-registers-evidence",
  "oer-build-registers-shape",
- "oer-os-files",
+ "oer-host-os-files",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "serde",
@@ -1792,7 +1792,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-build-registers-model",
  "oer-build-registers-shape",
- "oer-os-files",
+ "oer-host-os-files",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
@@ -1806,7 +1806,7 @@ name = "oer-build-registers-shape"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-evidence",
- "oer-os-files",
+ "oer-host-os-files",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "serde",
@@ -1828,8 +1828,8 @@ name = "oer-build-repository-checkout"
 version = "0.1.0"
 dependencies = [
  "clap",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
 ]
 
 [[package]]
@@ -1841,7 +1841,7 @@ name = "oer-build-repository-toolchain"
 version = "0.1.0"
 dependencies = [
  "oer-build-repository-checkout",
- "oer-os-process",
+ "oer-host-os-process",
 ]
 
 [[package]]
@@ -1940,8 +1940,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-build-repository-checkout",
+ "oer-host-os-process",
  "oer-lab-access",
- "oer-os-process",
  "rustix",
  "serde_json",
 ]
@@ -1972,10 +1972,10 @@ dependencies = [
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
  "oer-hil-services-profile",
+ "oer-host-os-clock",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-access",
- "oer-os-clock",
- "oer-os-files",
- "oer-os-process",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-address-space",
@@ -2248,8 +2248,8 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2324,6 +2324,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-probes-esp32s31-light-sleep"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "oer-build-chip-render",
+ "oer-hil-agent",
+ "oer-hil-services-light-sleep",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-portable-values-counter",
+ "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-automatic-voltage",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-contracts-platform",
+ "oer-soc-espressif-family-drivers-pmu",
+ "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-port"
 version = "0.1.0"
 dependencies = [
@@ -2356,23 +2386,23 @@ dependencies = [
  "oer-protocols-ieee80211-core-roles-ap",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-board",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
 [[package]]
@@ -2557,7 +2587,7 @@ dependencies = [
  "oer-build-repository-checkout",
  "oer-hil-host-harness",
  "oer-hil-services-flash-reset",
- "oer-os-files",
+ "oer-host-os-files",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-protocols-host-link-wire",
@@ -2595,6 +2625,17 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-last-boot",
  "oer-portable-machine-riscv",
+ "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-light-sleep"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-services-light-sleep",
  "oer-protocols-hil-protocol",
  "oer-protocols-host-link-wire",
  "serde_json",
@@ -2904,6 +2945,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-services-light-sleep"
+version = "0.1.0"
+dependencies = [
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
 name = "oer-hil-services-link"
 version = "0.1.0"
 dependencies = [
@@ -2982,6 +3033,50 @@ dependencies = [
  "postcard",
  "postcard-schema",
  "serde",
+]
+
+[[package]]
+name = "oer-host-os-clock"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
+]
+
+[[package]]
+name = "oer-host-os-command-line"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-host-os-files"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "oer-host-os-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "signal-hook",
+]
+
+[[package]]
+name = "oer-host-os-serial"
+version = "0.1.0"
+dependencies = [
+ "serialport",
 ]
 
 [[package]]
@@ -3508,11 +3603,11 @@ dependencies = [
  "oer-build-chip-profile",
  "oer-build-image-bundle",
  "oer-build-repository-checkout",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-client",
  "oer-lab-model",
  "oer-lab-records",
- "oer-os-files",
- "oer-os-process",
  "serde_json",
 ]
 
@@ -3521,10 +3616,10 @@ name = "oer-lab-arbiter"
 version = "0.1.0"
 dependencies = [
  "oer-board-identity",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-model",
  "oer-lab-records",
- "oer-os-files",
- "oer-os-process",
  "oer-portable-time-values",
  "serde",
  "serde_json",
@@ -3540,9 +3635,9 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-profile",
  "oer-build-image-bundle",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-model",
- "oer-os-files",
- "oer-os-process",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "serde",
@@ -3552,8 +3647,8 @@ dependencies = [
 name = "oer-lab-capture"
 version = "0.1.0"
 dependencies = [
+ "oer-host-os-process",
  "oer-lab-records",
- "oer-os-process",
  "oer-protocols-ieee80211-wire",
  "rustix",
  "shlex",
@@ -3568,15 +3663,15 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-profile",
  "oer-build-repository-checkout",
+ "oer-host-os-clock",
+ "oer-host-os-command-line",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-arbiter",
  "oer-lab-client",
  "oer-lab-fixture",
  "oer-lab-model",
  "oer-lab-records",
- "oer-os-clock",
- "oer-os-command-line",
- "oer-os-files",
- "oer-os-process",
  "oer-protocols-ieee80211-wire",
  "rustix",
  "serde",
@@ -3588,10 +3683,10 @@ name = "oer-lab-client"
 version = "0.1.0"
 dependencies = [
  "oer-build-repository-checkout",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-model",
  "oer-lab-records",
- "oer-os-files",
- "oer-os-process",
  "serde",
  "serde_json",
 ]
@@ -3600,8 +3695,8 @@ dependencies = [
 name = "oer-lab-fixture"
 version = "0.1.0"
 dependencies = [
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "serde_json",
  "tempfile",
 ]
@@ -3610,11 +3705,11 @@ dependencies = [
 name = "oer-lab-laptop"
 version = "0.1.0"
 dependencies = [
+ "oer-host-os-process",
  "oer-lab-capture",
  "oer-lab-fixture",
  "oer-lab-records",
  "oer-lab-station",
- "oer-os-process",
 ]
 
 [[package]]
@@ -3625,7 +3720,7 @@ dependencies = [
  "oer-board-identity",
  "oer-build-chip-facts",
  "oer-build-chip-profile",
- "oer-os-files",
+ "oer-host-os-files",
  "serde",
  "toml",
  "toml_edit",
@@ -3635,10 +3730,10 @@ dependencies = [
 name = "oer-lab-phone"
 version = "0.1.0"
 dependencies = [
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-model",
  "oer-lab-records",
- "oer-os-files",
- "oer-os-process",
  "serde",
  "serde_json",
 ]
@@ -3661,11 +3756,11 @@ name = "oer-lab-router"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "oer-host-os-process",
  "oer-lab-capture",
  "oer-lab-model",
  "oer-lab-records",
  "oer-lab-station",
- "oer-os-process",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-regulatory",
  "serde",
@@ -3683,6 +3778,9 @@ dependencies = [
  "oer-board-identity",
  "oer-build-chip-profile",
  "oer-build-image-bundle",
+ "oer-host-os-clock",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-arbiter",
  "oer-lab-board",
  "oer-lab-capture",
@@ -3694,9 +3792,6 @@ dependencies = [
  "oer-lab-records",
  "oer-lab-router",
  "oer-lab-station",
- "oer-os-clock",
- "oer-os-files",
- "oer-os-process",
  "rustix",
  "serde",
  "serde_json",
@@ -3706,63 +3801,19 @@ dependencies = [
 name = "oer-lab-stand"
 version = "0.1.0"
 dependencies = [
+ "oer-host-os-process",
  "oer-lab-cli",
  "oer-lab-service",
- "oer-os-process",
 ]
 
 [[package]]
 name = "oer-lab-station"
 version = "0.1.0"
 dependencies = [
+ "oer-host-os-process",
  "oer-lab-capture",
  "oer-lab-records",
- "oer-os-process",
  "serde",
-]
-
-[[package]]
-name = "oer-os-clock"
-version = "0.1.0"
-dependencies = [
- "oer-portable-time-contracts-clock",
- "oer-portable-time-model",
- "oer-portable-time-values",
-]
-
-[[package]]
-name = "oer-os-command-line"
-version = "0.1.0"
-dependencies = [
- "clap",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oer-os-files"
-version = "0.1.0"
-dependencies = [
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "oer-os-process"
-version = "0.1.0"
-dependencies = [
- "libc",
- "rustix",
- "signal-hook",
-]
-
-[[package]]
-name = "oer-os-serial"
-version = "0.1.0"
-dependencies = [
- "serialport",
 ]
 
 [[package]]
@@ -4426,6 +4477,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-protocols-ieee80211-transmit-book"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-memory-dma",
+ "oer-portable-records-contracts-events",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-testing-conformance",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
+]
+
+[[package]]
 name = "oer-protocols-ieee80211-wire"
 version = "0.1.0"
 dependencies = [
@@ -4537,6 +4607,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-board"
+version = "0.1.0"
+dependencies = [
+ "oer-build-chip-facts",
+ "oer-build-chip-render",
+ "oer-protocols-radio-regulatory",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-bootstrap"
 version = "0.1.0"
 dependencies = [
@@ -4568,7 +4647,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-knowledge",
- "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
@@ -4852,6 +4931,7 @@ dependencies = [
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-testing-conformance",
  "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
@@ -4862,7 +4942,6 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "static_assertions",
 ]
 
@@ -5050,20 +5129,20 @@ dependencies = [
  "oer-protocols-ieee80211-core-security-rsn",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-board",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-radio-ieee80211-policy",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
 [[package]]
@@ -5259,6 +5338,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-layout"
+version = "0.1.0"
+dependencies = [
+ "oer-build-chip-render",
+ "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-memory-map",
+ "oer-soc-espressif-family-stage-two",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-pac"
 version = "0.1.0"
 dependencies = [
@@ -5292,25 +5381,6 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-platform-board"
-version = "0.1.0"
-dependencies = [
- "oer-build-chip-facts",
- "oer-build-chip-render",
- "oer-protocols-radio-regulatory",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-platform-layout"
-version = "0.1.0"
-dependencies = [
- "oer-build-chip-render",
- "oer-soc-espressif-family-contracts-layout",
- "oer-soc-espressif-family-memory-map",
- "oer-soc-espressif-family-stage-two",
 ]
 
 [[package]]
@@ -5540,25 +5610,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-family-radio-ieee80211-transmit-book"
-version = "0.1.0"
-dependencies = [
- "oer-portable-memory-dma",
- "oer-portable-records-contracts-events",
- "oer-portable-time-values",
- "oer-portable-values-bounded",
- "oer-protocols-ieee802-wire",
- "oer-protocols-ieee80211-contracts-lower-mac",
- "oer-protocols-ieee80211-core-datapath",
- "oer-protocols-ieee80211-core-upper-mac",
- "oer-protocols-ieee80211-testing-conformance",
- "oer-protocols-ieee80211-testing-model",
- "oer-protocols-ieee80211-wire",
- "oer-protocols-radio-contracts-installation",
- "oer-protocols-radio-regulatory",
-]
-
-[[package]]
 name = "oer-soc-espressif-family-radio-modem-clock"
 version = "0.1.0"
 dependencies = [
@@ -5593,11 +5644,11 @@ dependencies = [
  "oer-build-image-bundle",
  "oer-build-image-esp-idf",
  "oer-build-image-report",
+ "oer-host-os-clock",
+ "oer-host-os-command-line",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-lab-access",
- "oer-os-clock",
- "oer-os-command-line",
- "oer-os-files",
- "oer-os-process",
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "serde_json",
@@ -5609,8 +5660,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-build-repository-toolchain",
- "oer-os-command-line",
- "oer-os-process",
+ "oer-host-os-command-line",
+ "oer-host-os-process",
  "serde_json",
 ]
 
@@ -5625,7 +5676,7 @@ dependencies = [
  "oer-build-registers-evidence",
  "oer-build-registers-model",
  "oer-build-registers-shape",
- "oer-os-files",
+ "oer-host-os-files",
  "oer-tools-lint",
  "proc-macro2",
  "syn 2.0.119",
@@ -5656,6 +5707,7 @@ dependencies = [
  "oer-protocols-ieee80211-core-installation",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
@@ -5675,7 +5727,6 @@ dependencies = [
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "oer-tools-test-passes-told",
 ]
 
@@ -5694,12 +5745,12 @@ dependencies = [
  "oer-build-image-report",
  "oer-build-repository-checkout",
  "oer-build-repository-toolchain",
+ "oer-host-os-command-line",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
- "oer-os-command-line",
- "oer-os-files",
- "oer-os-process",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-memory-dma",
@@ -5762,8 +5813,8 @@ dependencies = [
  "oer-analysis-riscv-model",
  "oer-build-chip-facts",
  "oer-build-pins-artifacts",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
 ]
 
 [[package]]
@@ -5784,9 +5835,9 @@ dependencies = [
  "oer-build-registers-model",
  "oer-build-repository-checkout",
  "oer-build-repository-toolchain",
- "oer-os-command-line",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-command-line",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-tools-vendor-provenance",
  "serde",
  "serde_json",
@@ -5802,8 +5853,8 @@ dependencies = [
  "oer-build-pins-artifacts",
  "oer-build-registers-model",
  "oer-build-repository-checkout",
- "oer-os-files",
- "oer-os-process",
+ "oer-host-os-files",
+ "oer-host-os-process",
  "oer-portable-values-address-space",
 ]
 
@@ -5845,6 +5896,7 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-transmit-book",
  "oer-protocols-ieee80211-wire",
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
@@ -5854,7 +5906,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
 [[package]]

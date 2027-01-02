@@ -16,8 +16,8 @@ use std::{
 };
 
 use oer_board_host_link::{Link, test_support::Device};
+use oer_host_os_clock::WaitClock;
 use oer_lab_access::laboratory::{Event, Operation};
-use oer_os_clock::WaitClock;
 use oer_portable_time_values::Instant;
 use oer_protocols_host_link_wire::{
     Hello,
@@ -310,7 +310,7 @@ impl oer_portable_time_contracts_clock::Clock for Ticks {
     fn now(&self) -> Instant {
         let mut ticks = lock(&self.0);
         *ticks += 1;
-        Instant::from_micros(0).saturating_add(oer_os_clock::span(TICK * *ticks))
+        Instant::from_micros(0).saturating_add(oer_host_os_clock::span(TICK * *ticks))
     }
 }
 

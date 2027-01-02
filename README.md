@@ -68,7 +68,7 @@ knows, and what knows less is used by what knows more, never the reverse
 | `oer/` | what an application may name (`oer`), its chip selected by the build |
 | `examples/` | one application each |
 | **On the developer's computer** | |
-| `os/` | this computer's system: files, programs, a serial port, waits, a command line ([os](os/README.md)) |
+| `host-os/` | this computer's system: files, programs, a serial port, waits, a command line ([host-os](host-os/README.md)) |
 | `analysis/` | binaries, bound to no vendor and no chip ([Blobray](analysis/blobray-README.md)) |
 | `build/` | how an image is made of facts and code ([build](build/README.md)) |
 | `board/` | one board plugged into this computer ([board](board/README.md)) |

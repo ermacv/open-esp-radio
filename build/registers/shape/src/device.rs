@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use serde::Deserialize;
 
 use crate::{
@@ -858,7 +858,7 @@ fn render_mapped_reads(output: &mut String, commands: &[CommandEntry]) {
 ///
 /// The device does not load or render, or the module is not written.
 pub fn render_into(directory: &Path, out: &Path) -> Result<[PathBuf; 2], Error> {
-    let device = Device::load(&oer_os_files::Host, directory)?;
+    let device = Device::load(&oer_host_os_files::Host, directory)?;
     let path = out.join("device.rs");
     std::fs::write(&path, device.render()?)
         .map_err(|error| Error::new(&path.display().to_string(), error))?;

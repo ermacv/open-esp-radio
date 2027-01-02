@@ -3,7 +3,7 @@
 use crate::tree::{
     Built, Member, TREE, has_binary, member, packages, read_toml, root, workspace_members,
 };
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeSet;
 use std::path::Path;

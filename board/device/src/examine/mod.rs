@@ -53,11 +53,11 @@ impl Words {
     /// # Errors
     /// The facts could not be read.
     pub fn of_chip(root: &Path, chip: &str) -> crate::Result<Self> {
-        let profile = Profile::load(&oer_os_files::Host, root, chip)?;
-        let mut inputs = oer_os_files::inputs::Inputs::default();
+        let profile = Profile::load(&oer_host_os_files::Host, root, chip)?;
+        let mut inputs = oer_host_os_files::inputs::Inputs::default();
         let stage = second_stage::read(
             &mut Tree {
-                fs: &oer_os_files::Host,
+                fs: &oer_host_os_files::Host,
                 root,
                 inputs: &mut inputs,
             },
@@ -81,7 +81,7 @@ impl Words {
 /// # Errors
 /// There is no OpenOCD on this computer, or it did not run.
 pub fn examine(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     chip: &str,
     mac: &DeviceId,
     words: &Words,
@@ -207,7 +207,7 @@ impl ResetCauseField {
         chip: &str,
         profile: &oer_build_chip_facts::ResetCause,
     ) -> crate::Result<Self> {
-        let loaded = oer_build_registers_model::Chip::load(&oer_os_files::Host, root, chip)?;
+        let loaded = oer_build_registers_model::Chip::load(&oer_host_os_files::Host, root, chip)?;
         Self::of(&loaded.model, profile)
             .map_err(|error| format!("{chip}'s register model: {error}").into())
     }

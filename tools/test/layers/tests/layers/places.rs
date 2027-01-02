@@ -4,7 +4,7 @@
 use crate::hal::production_files;
 use crate::source::is_test_condition;
 use crate::tree::{TREE, crate_roots, packages, read_to_string, root, tree};
-use oer_os_files::{FileSystem, Host};
+use oer_host_os_files::{FileSystem, Host};
 use proc_macro2::TokenTree;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

@@ -10,7 +10,7 @@ use std::fmt;
 /// The roots of the host's code: the developer's machine, the stand and
 /// the scenarios' host programs.
 const HOST: [&str; 8] = [
-    "os/",
+    "host-os/",
     "analysis/",
     "build/",
     "board/",
@@ -401,7 +401,7 @@ mod tests {
             assert!(image_code(path), "{path}");
         }
         for path in [
-            "os/process",
+            "host-os/process",
             "analysis/elf",
             "build/chip/facts",
             "board/device",

@@ -10,7 +10,7 @@ use crate::interrupts::{InterruptPlacement, InterruptStacks, interrupt_stacks_of
 use crate::stack::{Image, StackAudit};
 use crate::uncached::Uncached;
 use oer_build_chip_profile::policy::StackPolicy;
-use oer_os_files::inputs::Inputs;
+use oer_host_os_files::inputs::Inputs;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 
 pub(crate) mod data;
@@ -58,7 +58,7 @@ pub struct Spec {
 
 impl Spec {
     pub fn read(
-        fs: &dyn oer_os_files::FileSystem,
+        fs: &dyn oer_host_os_files::FileSystem,
         path: &Path,
         inputs: &mut Inputs,
     ) -> Result<Self> {
@@ -67,8 +67,8 @@ impl Spec {
 
     fn image(
         &self,
-        parent: oer_os_process::Parent,
-        fs: &dyn oer_os_files::FileSystem,
+        parent: oer_host_os_process::Parent,
+        fs: &dyn oer_host_os_files::FileSystem,
         elf: &Path,
         inputs: &mut Inputs,
     ) -> Result<Option<(Image, oer_build_chip_profile::Profile, StackPolicy)>> {
@@ -223,7 +223,7 @@ pub struct Placement {
 impl Placement {
     /// No selection metadata means this image did not use automatic placement.
     /// The record is read in `fs`.
-    pub fn read(fs: &dyn oer_os_files::FileSystem, directory: &Path) -> Result<Self> {
+    pub fn read(fs: &dyn oer_host_os_files::FileSystem, directory: &Path) -> Result<Self> {
         match fs.read(&directory.join(PLACEMENT)) {
             Ok(bytes) => Ok(toml::from_str(&String::from_utf8(bytes).map_err(
                 |error| std::io::Error::new(std::io::ErrorKind::InvalidData, error),
@@ -511,8 +511,8 @@ pub(super) fn script_name(name: &str, function: &str, file: bool) -> Result<()> 
 /// output) before the stacks are sized, so that a refusal leaves them for
 /// whoever reads it.
 pub(super) fn analyze(
-    parent: oer_os_process::Parent,
-    fs: &dyn oer_os_files::FileSystem,
+    parent: oer_host_os_process::Parent,
+    fs: &dyn oer_host_os_files::FileSystem,
     spec: &Spec,
     directory: &Path,
     output: &Path,
@@ -798,8 +798,8 @@ pub(crate) fn uncached_tables(
 /// no cached data that an input section holds: what it reaches there is
 /// only what no section holds, which is the record's.
 pub(super) fn verify(
-    parent: oer_os_process::Parent,
-    fs: &dyn oer_os_files::FileSystem,
+    parent: oer_host_os_process::Parent,
+    fs: &dyn oer_host_os_files::FileSystem,
     spec: &Spec,
     output: &Path,
     placement: &mut Placement,
@@ -846,7 +846,7 @@ pub(super) fn verify(
 
 /// Finish the selection record after at most one additional link.
 pub(super) fn save(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     mut placement: Placement,
     directory: &Path,
     output: &Path,

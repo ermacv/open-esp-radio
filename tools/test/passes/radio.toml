@@ -37,7 +37,8 @@ of = ["oer_protocols_ieee80211_", "oer_protocols_ieee802_", "oer_protocols_radio
 
 [[owner]]
 name = "the driver"
-of = ["oer_soc_", "oer_ip_"]
+# The transmit book is what every port keeps, on the port's side.
+of = ["oer_soc_", "oer_ip_", "oer_protocols_ieee80211_transmit_book"]
 
 [[owner]]
 name = "the bridge, the radio's end"

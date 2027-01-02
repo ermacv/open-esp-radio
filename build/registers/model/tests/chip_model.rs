@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem as _, Memory};
+use oer_host_os_files::{FileSystem as _, Memory};
 
 use oer_build_registers_evidence::{FactAccuracy, NameOrigin};
 use oer_build_registers_model::{

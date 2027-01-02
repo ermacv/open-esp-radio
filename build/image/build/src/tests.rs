@@ -1,5 +1,5 @@
 use super::*;
-use oer_os_files::{FileSystem, Kind, Memory, Operation};
+use oer_host_os_files::{FileSystem, Kind, Memory, Operation};
 
 #[test]
 fn the_repository_directory_is_this_package() {
@@ -329,7 +329,7 @@ fn a_reported_check_that_does_not_pass_is_a_warning() {
 #[test]
 fn the_seed_that_is_asked_for_is_the_one_the_link_gets() {
     let link = |seed| {
-        let mut command = oer_os_process::Program::new("cargo");
+        let mut command = oer_host_os_process::Program::new("cargo");
         // As the image's Cargo command starts: the caller's own is removed.
         command.env_remove(LAYOUT_SEED_ENV);
         hand_seed(&mut command, seed);
@@ -369,7 +369,7 @@ fn runtime_checks_refuse_requested_link_time_gates() {
         level: crate::Level::Size,
     };
     for check in [RuntimeCheck::Types, RuntimeCheck::Clippy] {
-        let error = super::check(oer_os_process::Parent::test_owner(), &spec, check)
+        let error = super::check(oer_host_os_process::Parent::test_owner(), &spec, check)
             .unwrap_err()
             .to_string();
         assert!(error.contains("runtime check"), "{error}");

@@ -17,7 +17,7 @@ use oer_build_registers_model::{
     chip_policy::{ChipPolicy, Claim, Holder},
 };
 use oer_build_registers_shape::mmio::FieldClass;
-use oer_os_files::{FileSystem as _, Host, Memory};
+use oer_host_os_files::{FileSystem as _, Host, Memory};
 
 /// The checkout this test is built from.
 fn root() -> PathBuf {

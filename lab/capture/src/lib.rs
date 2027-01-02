@@ -30,7 +30,7 @@ pub trait Machine {
     ///
     /// # Errors
     /// It did not start.
-    fn start(&self, script: &str) -> Result<oer_os_process::owned::Child>;
+    fn start(&self, script: &str) -> Result<oer_host_os_process::owned::Child>;
 
     /// Another way to the same machine, for a script beside this one.
     #[must_use]

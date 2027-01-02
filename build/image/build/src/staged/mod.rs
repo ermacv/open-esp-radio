@@ -23,7 +23,7 @@ use oer_build_chip_profile::{
     policy::{StackPaint, StackPolicy},
 };
 use oer_build_image_bundle::{Content, ImageBundle, Staged, files};
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 use crate::{
     ImageSpec, Result,
@@ -136,7 +136,7 @@ pub(crate) struct Environment<'a> {
 
 /// Build `spec` in `environment` into the output `lease` holds.
 pub(crate) fn build<H: Hold>(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     environment: Environment<'_>,
     lease: Lease<H>,
     spec: &ImageSpec,

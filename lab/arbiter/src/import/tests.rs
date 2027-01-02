@@ -1,6 +1,6 @@
 use super::*;
 use crate::scheduler::Scheduler;
-use oer_os_files::{Errno, Fault, Kind, Memory, Operation};
+use oer_host_os_files::{Errno, Fault, Kind, Memory, Operation};
 use std::sync::Arc;
 
 fn now() -> crate::Now {

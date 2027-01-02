@@ -26,7 +26,7 @@ use crate::{
 
 /// The stand file, which a laboratory has.
 fn stand() -> Result<Stand> {
-    Stand::load(&oer_os_files::Host, &oer_lab_model::path()?)
+    Stand::load(&oer_host_os_files::Host, &oer_lab_model::path()?)
 }
 
 /// The attached boards as the service finds them, by the names and the chips of the stand file.
@@ -322,7 +322,7 @@ pub(crate) fn hello(command: &str) -> crate::choice::Answer {
 pub(crate) fn laboratory() -> Result<crate::choice::Laboratory> {
     use crate::choice::Laboratory;
     Ok(
-        match oer_lab_model::units::installed(&oer_os_files::Host, &home()?)? {
+        match oer_lab_model::units::installed(&oer_host_os_files::Host, &home()?)? {
             true => Laboratory::Installed,
             false => Laboratory::None,
         },

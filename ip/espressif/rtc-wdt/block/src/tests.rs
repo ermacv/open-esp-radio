@@ -74,8 +74,9 @@ enum Step {
     Hold(u32),
     NextHold(u32),
     /// A store of `CONFIG0`: both stages' actions, the enable and the flash
-    /// boot protection as stored.
+    /// boot protection as stored, and whether a sleep pauses it.
     Config {
+        pauses: bool,
         stage0: u32,
         stage1: u32,
         enabled: bool,
@@ -101,6 +102,7 @@ fn steps(log: &Log) -> Vec<Step> {
         |at| {
             let word = rtc(at).read_config0();
             Step::Config {
+                pauses: word.wdt_pause_in_slp() == WatchdogPause::Paused,
                 stage0: word.wdt_stg0().get(),
                 stage1: word.wdt_stg1().get(),
                 enabled: word.wdt_en(),
@@ -146,6 +148,7 @@ fn a_second_stage_has_its_hold_as_it_is_and_one_that_was_on_goes_off_without_it(
             Step::Hold(1_365_795 >> 1),
             Step::NextHold(544_001),
             Step::Config {
+                pauses: true,
                 stage0: 4,
                 stage1: 4,
                 enabled: false,
@@ -167,6 +170,7 @@ fn an_arm_writes_the_hold_and_the_action_before_the_feed_and_the_enable_last() {
             Step::Key(UNLOCK),
             Step::Hold(1_365_795 >> 1),
             Step::Config {
+                pauses: true,
                 stage0: 4,
                 stage1: 0,
                 enabled: false,
@@ -174,6 +178,7 @@ fn an_arm_writes_the_hold_and_the_action_before_the_feed_and_the_enable_last() {
             },
             Step::Feed,
             Step::Config {
+                pauses: true,
                 stage0: 4,
                 stage1: 0,
                 enabled: true,
@@ -202,6 +207,33 @@ fn a_disarm_clears_the_enable_and_the_protection_and_keeps_the_action() {
     assert_eq!((config.wdt_stg0().get(), config.wdt_stg1().get()), (3, 4));
     assert_eq!(words.read_config1().wdt_stg0_hold(), 1_365_795 >> 1);
     assert_eq!(steps(&log).last(), Some(&Step::Key(0)));
+}
+
+/// It counts through a sleep only where that was asked of it, and the next arming takes it back.
+#[test]
+fn a_sleep_pauses_it_until_it_is_asked_to_count_through_one() {
+    for fill in [0, u32::MAX] {
+        let log = journal(fill);
+        let mut armed = RtcWatchdog::new(rtc(&log)).arm(ONE, None);
+        let armed_steps = steps(&log).len();
+        armed.count_in_sleep();
+        let asked = Step::Config {
+            pauses: false,
+            stage0: 4,
+            stage1: 0,
+            enabled: true,
+            flash_boot: false,
+        };
+        assert_eq!(
+            steps(&log)[armed_steps..],
+            [Step::Key(UNLOCK), asked, Step::Key(0)]
+        );
+        let _again = armed.disarm().arm(ONE, None);
+        assert_eq!(
+            rtc(&log).read_config0().wdt_pause_in_slp(),
+            WatchdogPause::Paused
+        );
+    }
 }
 
 #[test]

@@ -341,7 +341,7 @@ pub enum Greeting {
 ///
 /// # Errors
 /// It could not be made.
-pub fn prepare(parent: oer_os_process::Parent, claims: &[Claim]) -> Result<()> {
+pub fn prepare(parent: oer_host_os_process::Parent, claims: &[Claim]) -> Result<()> {
     if !claims
         .iter()
         .any(|claim| claim.resource == oer_lab_records::readiness::LAPTOP)
@@ -351,9 +351,9 @@ pub fn prepare(parent: oer_os_process::Parent, claims: &[Claim]) -> Result<()> {
     ["build-hostapd", "build-udhcpc"]
         .into_iter()
         .try_for_each(|build| {
-            oer_os_process::run(
+            oer_host_os_process::run(
                 parent,
-                oer_os_process::Program::new("cargo").args(["stand", "fixture", build]),
+                oer_host_os_process::Program::new("cargo").args(["stand", "fixture", build]),
             )
             .map_err(|error| format!("`cargo stand fixture {build}` failed: {error}"))
         })
@@ -363,10 +363,10 @@ pub fn prepare(parent: oer_os_process::Parent, claims: &[Claim]) -> Result<()> {
 static FOLLOWED: std::sync::OnceLock<Result<()>> = std::sync::OnceLock::new();
 
 /// Have the service follow the caller's tree.
-fn follow(parent: oer_os_process::Parent) -> Result<()> {
-    oer_os_process::run(
+fn follow(parent: oer_host_os_process::Parent) -> Result<()> {
+    oer_host_os_process::run(
         parent,
-        oer_os_process::Program::new("cargo").args(["stand", "follow"]),
+        oer_host_os_process::Program::new("cargo").args(["stand", "follow"]),
     )
     .map_err(|error| format!("`cargo stand follow` failed: {error}"))
 }
@@ -377,7 +377,7 @@ impl Client {
     /// in it, which ends a service of another run or protocol when it holds
     /// nothing and starts this tree's (`oer-lab-stand`). A command builds for minutes between two connections, and
     /// another tree's service may have come meanwhile: one that does not take this client is followed again, once.
-    pub fn open(parent: oer_os_process::Parent, client: &str) -> Result<Self> {
+    pub fn open(parent: oer_host_os_process::Parent, client: &str) -> Result<Self> {
         FOLLOWED.get_or_init(|| follow(parent)).clone()?;
         let connect = || Self::connect(Self::stream()?, client);
         connect().or_else(|_| {
@@ -583,7 +583,7 @@ impl Client {
             let reply = match self.replies.recv_timeout(WAIT_POLL) {
                 Ok(reply) => reply,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if oer_os_process::cancellation_requested() {
+                    if oer_host_os_process::cancellation_requested() {
                         return Err("cancelled while waiting for the lease".to_owned());
                     }
                     waiting(Waited::Still);

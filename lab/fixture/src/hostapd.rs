@@ -4,8 +4,8 @@
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-use oer_os_process as process;
-use oer_os_process::{Parent, Program};
+use oer_host_os_process as process;
+use oer_host_os_process::{Parent, Program};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -22,11 +22,11 @@ const PATCHES: [&str; 2] = ["300-noscan.patch", "310-ht40-unscanned.patch"];
 /// # Errors
 /// The environment names no home.
 pub fn installed() -> Result<PathBuf> {
-    oer_os_files::xdg::path(oer_os_files::xdg::Base::Data, "hostapd/hostapd")
+    oer_host_os_files::xdg::path(oer_host_os_files::xdg::Base::Data, "hostapd/hostapd")
 }
 
 fn verify_source(bytes: &[u8]) -> Result<()> {
-    if oer_os_files::sha256_bytes(bytes) != SOURCE_SHA256 {
+    if oer_host_os_files::sha256_bytes(bytes) != SOURCE_SHA256 {
         return Err("hostapd archive SHA-256 mismatch".into());
     }
     Ok(())
@@ -61,7 +61,11 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     let recipe = root.join("lab/linux-net/hostapd");
     let patches = PATCHES
         .iter()
-        .map(|patch| Ok(oer_os_files::sha256_bytes(&fs::read(recipe.join(patch))?)))
+        .map(|patch| {
+            Ok(oer_host_os_files::sha256_bytes(&fs::read(
+                recipe.join(patch),
+            )?))
+        })
         .collect::<Result<Vec<_>>>()?;
     let config = fs::read(recipe.join("build.config"))?;
     let compiler = tool_version(parent, command(root, "cc").arg("--version"))?;
@@ -75,14 +79,14 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
         ]),
     )?;
     let inputs = serde_json::json!({"source":URL,"source_sha256":SOURCE_SHA256,
-        "patches_sha256":patches,"config_sha256":oer_os_files::sha256_bytes(&config),"builder_sha256":oer_os_files::sha256_bytes(include_bytes!("hostapd.rs")),
+        "patches_sha256":patches,"config_sha256":oer_host_os_files::sha256_bytes(&config),"builder_sha256":oer_host_os_files::sha256_bytes(include_bytes!("hostapd.rs")),
         "compiler":compiler,"libraries":libraries});
     let provenance = place.join("provenance.json");
     if let (Ok(old), Ok(bytes)) = (fs::read(&provenance), fs::read(&binary))
         && let Ok(old) = serde_json::from_slice::<serde_json::Value>(&old)
         && old.get("inputs") == Some(&inputs)
         && old.get("binary_sha256").and_then(serde_json::Value::as_str)
-            == Some(oer_os_files::sha256_bytes(&bytes).as_str())
+            == Some(oer_host_os_files::sha256_bytes(&bytes).as_str())
     {
         return Ok(());
     }
@@ -144,7 +148,7 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     // The provenance last: until it is there the one before names another binary, and the next run builds again.
     let beside = place.join("hostapd.new");
     fs::copy(&built, &beside)?;
-    let hash = oer_os_files::sha256_bytes(&fs::read(&beside)?);
+    let hash = oer_host_os_files::sha256_bytes(&fs::read(&beside)?);
     fs::rename(&beside, &binary)?;
     let record = serde_json::json!({"inputs":inputs,"binary_sha256":hash});
     let beside = place.join("provenance.new");
